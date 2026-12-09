@@ -1073,23 +1073,10 @@ class OmnifyRepository {
       } catch (_) {}
     }
 
-    try {
-      final response = await _dio.get<dynamic>(
-        '/anime/list',
-        queryParameters: <String, dynamic>{
-          'search': searchTerm,
-          'page': page,
-          'per_page': perPage,
-        },
-        options: Options(
-          receiveTimeout: const Duration(seconds: 8),
-          sendTimeout: const Duration(seconds: 6),
-        ),
-      );
-      return _attachCachedSynopses(_parseAnimeList(response.data));
-    } catch (_) {
-      return const <AnimeItem>[];
-    }
+    // No "search" support on /anime/list (it ignores the param and returns the
+    // full catalog page). Returning that would show unrelated results with no
+    // posters, so let the provider fall back to local cache matches instead.
+    return const <AnimeItem>[];
   }
 
   /// Fetches a paginated catalog page for `12 / Katalog & Filter - Omnime`,
