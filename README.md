@@ -18,8 +18,6 @@
     <a href="#faq">FAQ</a> ·
     <a href="SECURITY.md">Keamanan</a>
   </p>
-  <br />
-  <img src="docs/screenshots/01-home.png" alt="Layar utama Omnime" width="220" />
 </div>
 
 ---
@@ -30,9 +28,9 @@ Omnime adalah sisi klien (tampilan Android) yang mengambil katalog, pencarian, j
 
 <div align="center">
 
-| Beranda | Katalog Movie | Detail Anime |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/01-home.png" alt="Beranda Omnime" width="180" /> | <img src="docs/screenshots/02-movies.png" alt="Katalog Movie Omnime" width="180" /> | <img src="docs/screenshots/03-detail.png" alt="Detail Anime Omnime" width="180" /> |
+| Masuk | Beranda | Katalog Movie | Detail Anime |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/00-login.png" alt="Halaman masuk Google Omnime" width="165" /> | <img src="docs/screenshots/01-home.png" alt="Beranda Omnime" width="165" /> | <img src="docs/screenshots/02-movies.png" alt="Katalog Movie Omnime" width="165" /> | <img src="docs/screenshots/03-detail.png" alt="Detail Anime Omnime" width="165" /> |
 
 | Pemutar Video | Jadwal Tayang | Profil Pengguna |
 | :---: | :---: | :---: |
