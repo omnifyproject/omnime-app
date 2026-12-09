@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "644544810591",
+    "project_id": "omnime-7a477",
+    "storage_bucket": "omnime-7a477.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:644544810591:android:23910d56d4100639be95ea",
+        "android_client_info": {
+          "package_name": "com.omnifylabs.anime.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "644544810591-q4otbf96uf5c8crnrf0n2bjg04mbm0tb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.omnifylabs.anime.app",
+            "certificate_hash": "0c961b2a5e6c523018cc0effa91098951b3e4c9d"
+          }
+        },
+        {
+          "client_id": "644544810591-s35gjj581l4dqcig21l4btn0nnagc5q4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.omnifylabs.anime.app",
+            "certificate_hash": "4a3a76961fc4b9f43d6fd66b9c91bac17f3203a2"
+          }
+        },
+        {
+          "client_id": "644544810591-kdlitd02p0mrp4eoiv6vsn4njgjlp4o7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCc-1l-dRtLQfqySawQjZ0PTqmvtD7Sbiw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "644544810591-kdlitd02p0mrp4eoiv6vsn4njgjlp4o7.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
