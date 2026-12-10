@@ -293,6 +293,26 @@ class EpisodeStreamData {
         lowerUrl.contains('.mp4?');
   }
 
+  /// Appends `.m3u8` to extension-less HLS URLs.
+  ///
+  /// ExoPlayer picks its media source from the URL extension
+  /// (`Util.inferContentType`); a `/proxy/stream/<token>` URL with no extension
+  /// gets treated as progressive MP4 and fails with "None of the available
+  /// extractors could read the stream". Server-side HLS URLs already carry the
+  /// suffix, this is the safety net for cached payloads.
+  static String withHlsUrlSuffix(String url, {String? mimeType}) {
+    final mime = (mimeType ?? '').toLowerCase();
+    final looksHls = mime.contains('mpegurl') || mime.contains('hls');
+    if (!looksHls) return url;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.path.isEmpty || uri.path.endsWith('.m3u8')) {
+      return url;
+    }
+    final lastSegment = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
+    if (lastSegment.contains('.')) return url;
+    return uri.replace(path: '${uri.path}.m3u8').toString();
+  }
+
   /// Normalizes an API quality string without inventing a higher resolution.
   /// Returns `null` when no explicit resolution is present.
   static String? normalizeQualityLabel(String? raw) {
@@ -571,7 +591,7 @@ class EpisodeStreamData {
       String? subtitle,
       Map<String, String>? headers,
     }) {
-      final cleanedUrl = url.trim();
+      final cleanedUrl = withHlsUrlSuffix(url.trim(), mimeType: mimeType);
       final parsedUri = Uri.tryParse(cleanedUrl);
       if (!StreamUrlSecurity.isSafeExternalMediaUri(parsedUri) ||
           StreamUrlSecurity.isDisallowedPayloadUri(parsedUri!)) {
