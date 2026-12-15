@@ -46,17 +46,17 @@ class AnimeDetailNotifier
 
   @override
   FutureOr<AnimeDetail> build(AnimeDetailArgs arg) {
-    final user = ref.read(authStateProvider).value ??
-        ref.read(authServiceProvider).currentUser;
+    final uid = ref.watch(authStateProvider.select((s) => s.value?.uid)) ??
+        ref.read(authServiceProvider).currentUser?.uid;
 
     // Dev Mode / headless widget tests: return deterministic local detail immediately.
-    if (user == null) {
+    if (uid == null) {
       return AnimeDetail.seedFallback(arg.animeId, seedItem: arg.seedItem);
     }
 
     final memCached = AnimeDetailCacheStore.read(arg.animeId);
-    if (memCached != null) {
-      if (!memCached.isFresh(_freshTtl)) {
+    if (memCached != null && memCached.data.episodes.isNotEmpty) {
+      if (!memCached.isFresh(_freshTtl) || !memCached.data.isFullDetailLoaded) {
         unawaited(_revalidate(arg));
       }
       return memCached.data;
@@ -67,8 +67,8 @@ class AnimeDetailNotifier
 
   Future<AnimeDetail> _loadFromDiskOrNetwork(AnimeDetailArgs arg) async {
     final diskCached = await AnimeDetailCacheStore.readAsync(arg.animeId);
-    if (diskCached != null) {
-      if (!diskCached.isFresh(_freshTtl)) {
+    if (diskCached != null && diskCached.data.episodes.isNotEmpty) {
+      if (!diskCached.isFresh(_freshTtl) || !diskCached.data.isFullDetailLoaded) {
         unawaited(_revalidate(arg));
       }
       return diskCached.data;
@@ -82,7 +82,9 @@ class AnimeDetailNotifier
       arg.animeId,
       fallbackSeed: arg.seedItem,
     );
-    unawaited(AnimeDetailCacheStore.write(detail));
+    if (detail.isFullDetailLoaded || detail.episodes.isNotEmpty) {
+      unawaited(AnimeDetailCacheStore.write(detail));
+    }
     return detail;
   }
 

@@ -891,7 +891,101 @@ class _VerticalMeterPill extends StatelessWidget {
   }
 }
 
-/// Edge-anchored ripple arcs and chevron feedback pill for double-tap seeks.
+/// Informative glass pill shown when the stream is loading or mid-playback buffering.
+class PlayerBufferingHud extends StatelessWidget {
+  const PlayerBufferingHud({
+    super.key,
+    required this.isInitialLoad,
+    required this.qualityLabel,
+    required this.bufferedLabel,
+    this.isLandscape = false,
+  });
+
+  final bool isInitialLoad;
+  final String qualityLabel;
+  final String bufferedLabel;
+  final bool isLandscape;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = isInitialLoad ? 'Memuat stream...' : 'Buffering...';
+    final detail = isInitialLoad
+        ? (qualityLabel.isNotEmpty
+            ? 'Menyiapkan $qualityLabel'
+            : 'Menghubungkan ke server')
+        : (qualityLabel.isNotEmpty
+            ? '$qualityLabel · $bufferedLabel'
+            : bufferedLabel);
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: isLandscape ? 280 : 244),
+      child: LiquidGlassSurface(
+        borderRadius: BorderRadius.circular(9999),
+        blurSigma: 6.0,
+        refraction: 0.85,
+        dispersion: 0.5,
+        tintAlpha: 0.56,
+        tintColor: const Color(0xB8080A10),
+        borderWidth: 1.15,
+        showShadow: false,
+        padding: EdgeInsets.symmetric(
+          horizontal: isLandscape ? 16 : 14,
+          vertical: isLandscape ? 10 : 9,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 19,
+              height: 19,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: OmnimeColors.accentBlue,
+                backgroundColor: Color(0x33FFFFFF),
+              ),
+            ),
+            const SizedBox(width: 11),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFF6F8FD),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.15,
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  Text(
+                    detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFB8C0D0),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Double-tap seek feedback badge matching Figcraft `10i / Landscape Player (Double-Tap Seek)`.
+/// Chevron sweep animates once on initial appearance (or direction flip); subsequent rapid
+/// taps update only the accumulated seconds label without re-triggering the chevron animation.
 class PlayerDoubleTapSeekOverlay extends StatefulWidget {
   const PlayerDoubleTapSeekOverlay({
     super.key,
@@ -899,12 +993,14 @@ class PlayerDoubleTapSeekOverlay extends StatefulWidget {
     required this.accumulatedSeconds,
     required this.visible,
     this.tapNonce = 0,
+    this.isLandscape = false,
   });
 
   final bool isForward;
   final int accumulatedSeconds;
   final bool visible;
   final int tapNonce;
+  final bool isLandscape;
 
   @override
   State<PlayerDoubleTapSeekOverlay> createState() =>
@@ -913,144 +1009,179 @@ class PlayerDoubleTapSeekOverlay extends StatefulWidget {
 
 class _PlayerDoubleTapSeekOverlayState extends State<PlayerDoubleTapSeekOverlay>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _arcController;
+  late final AnimationController _chevronController;
 
   @override
   void initState() {
     super.initState();
-    _arcController = AnimationController(
+    _chevronController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 580),
+      duration: const Duration(milliseconds: 460),
     );
     if (widget.visible && widget.accumulatedSeconds > 0) {
-      _arcController.forward(from: 0.0);
+      _chevronController.forward(from: 0.0);
     }
   }
 
   @override
   void didUpdateWidget(covariant PlayerDoubleTapSeekOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.visible &&
-        widget.accumulatedSeconds > 0 &&
-        (widget.tapNonce != oldWidget.tapNonce ||
-            !oldWidget.visible ||
-            widget.isForward != oldWidget.isForward)) {
-      _arcController.forward(from: 0.0);
+    final justAppeared = !oldWidget.visible && widget.visible;
+    final directionFlipped =
+        widget.visible && widget.isForward != oldWidget.isForward;
+    if (widget.accumulatedSeconds > 0 && (justAppeared || directionFlipped)) {
+      _chevronController.forward(from: 0.0);
     }
   }
 
   @override
   void dispose() {
-    _arcController.dispose();
+    _chevronController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final isForward = widget.isForward;
-    // Blue tint for forward skip, neutral silver for rewind.
-    final arcColor =
-        isForward ? OmnimeColors.primaryBlue : const Color(0xFF94A3B8);
-    final chevronColor =
-        isForward ? OmnimeColors.accentBlue : const Color(0xFFE2E8F0);
-    final pillTint =
-        isForward ? const Color(0xA60B1220) : const Color(0x9E141822);
+    final isLandscape = widget.isLandscape;
+    final accentColor =
+        isForward ? OmnimeColors.accentBlue : const Color(0xFFCBD5E1);
 
-    return IgnorePointer(
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        opacity: widget.visible && widget.accumulatedSeconds > 0 ? 1.0 : 0.0,
-        child: AnimatedBuilder(
-          animation: _arcController,
-          builder: (context, _) {
-            final t = _arcController.value;
-            final glide = Curves.easeOutCubic.transform(t);
-            final pillScale = 0.94 + (0.06 * glide);
+    return ClipRect(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          opacity: widget.visible && widget.accumulatedSeconds > 0 ? 1.0 : 0.0,
+          child: AnimatedBuilder(
+            animation: _chevronController,
+            builder: (context, _) {
+              final t = _chevronController.value;
+              final settled = t >= 0.999;
 
-            double chevronAlpha(int index) {
-              final order = isForward ? index : (2 - index);
-              final phase = ((t * 1.35) - (order * 0.18)).clamp(0.0, 1.0);
-              if (phase <= 0.0) return 0.32;
-              final wave = phase < 0.5 ? (phase * 2.0) : ((1.0 - phase) * 2.0);
-              return (0.32 + wave * 0.68).clamp(0.32, 1.0);
-            }
+              double chevronAlpha(int index) {
+                if (settled) return 1.0;
+                final order = isForward ? index : (2 - index);
+                final phase = ((t * 1.45) - (order * 0.16)).clamp(0.0, 1.0);
+                if (phase <= 0.0) return 0.35;
+                return (0.35 + Curves.easeOutCubic.transform(phase) * 0.65)
+                    .clamp(0.35, 1.0);
+              }
 
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // Smooth progressive 3-stage edge waves (inner -> mid -> outer ripple)
-                CustomPaint(
-                  painter: _DoubleTapEdgeArcPainter(
-                    isForward: isForward,
-                    progress: t,
-                    color: arcColor,
-                    rimColor: chevronColor,
-                  ),
-                ),
-                // Seek pill + caption positioned cleanly inside the active edge zone
-                Align(
-                  alignment: isForward
-                      ? const Alignment(0.68, 0.0)
-                      : const Alignment(-0.68, 0.0),
-                  child: Transform.scale(
-                    scale: pillScale,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        LiquidGlassSurface(
-                          borderRadius: BorderRadius.circular(9999),
-                          blurSigma: 5.5,
-                          refraction: 0.85,
-                          dispersion: 0.55,
-                          tintAlpha: 0.48,
-                          tintColor: pillTint,
-                          borderWidth: 1.2,
-                          showShadow: false,
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (isLandscape)
+                    Align(
+                      alignment: isForward
+                          ? const Alignment(-0.72, 0.0)
+                          : const Alignment(0.72, 0.0),
+                      child: Opacity(
+                        opacity: 0.82,
+                        child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 15,
+                            horizontal: 14,
                             vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x8C080A10),
+                            borderRadius: BorderRadius.circular(9999),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              width: 1.0,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: List<Widget>.generate(3, (i) {
-                                  return Transform.translate(
-                                    offset: Offset(
-                                      (isForward ? 1 : -1) * (i - 1) * 0.5,
-                                      0,
-                                    ),
-                                    child: Opacity(
-                                      opacity: chevronAlpha(i),
-                                      child: Icon(
-                                        isForward
-                                            ? LucideIcons.chevron_right
-                                            : LucideIcons.chevron_left,
-                                        size: 14,
-                                        color: chevronColor,
-                                      ),
-                                    ),
-                                  );
-                                }),
+                              Icon(
+                                isForward
+                                    ? LucideIcons.chevrons_left
+                                    : LucideIcons.chevrons_right,
+                                size: 13,
+                                color: const Color(0xFF9BA6BC),
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                '${isForward ? '+' : '-'}${widget.accumulatedSeconds}s',
+                                isForward ? '-10s' : '+10s',
                                 style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  fontFeatures: <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
+                                  color: Color(0xFFB8C0D0),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 6),
+                      ),
+                    ),
+                  Align(
+                    alignment: isForward
+                        ? Alignment(isLandscape ? 0.67 : 0.60, 0.0)
+                        : Alignment(isLandscape ? -0.67 : -0.60, 0.0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(9999),
+                            boxShadow: const <BoxShadow>[
+                              BoxShadow(
+                                color: Color(0x99000000),
+                                blurRadius: 20,
+                                spreadRadius: -2,
+                                offset: Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: LiquidGlassSurface(
+                            borderRadius: BorderRadius.circular(9999),
+                            blurSigma: 6.0,
+                            refraction: 0.65,
+                            dispersion: 0.40,
+                            tintAlpha: 0.78,
+                            tintColor: const Color(0xC7080A10),
+                            borderWidth: 1.1,
+                            showShadow: false,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: isLandscape ? 18 : 15,
+                              vertical: isLandscape ? 10 : 8,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: List<Widget>.generate(3, (i) {
+                                    return Opacity(
+                                      opacity: chevronAlpha(i),
+                                      child: Icon(
+                                        isForward
+                                            ? LucideIcons.chevron_right
+                                            : LucideIcons.chevron_left,
+                                        size: isLandscape ? 15 : 13.5,
+                                        color: accentColor,
+                                      ),
+                                    );
+                                  }),
+                                ),
+                                SizedBox(width: isLandscape ? 8 : 6),
+                                Text(
+                                  '${isForward ? '+' : '-'}${widget.accumulatedSeconds}s',
+                                  style: TextStyle(
+                                    color: const Color(0xFFF6F8FD),
+                                    fontSize: isLandscape ? 16 : 14,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
                         Text(
                           isForward
                               ? 'Ketuk 2× kanan · Lewati maju'
@@ -1058,13 +1189,14 @@ class _PlayerDoubleTapSeekOverlayState extends State<PlayerDoubleTapSeekOverlay>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.86),
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFF6F8FD),
+                            fontSize: isLandscape ? 11.5 : 10.5,
+                            fontWeight: FontWeight.w500,
                             shadows: const <Shadow>[
                               Shadow(
-                                color: Color(0xAA000000),
-                                blurRadius: 6,
+                                color: Color(0xD9000000),
+                                blurRadius: 5,
+                                offset: Offset(0, 1),
                               ),
                             ],
                           ),
@@ -1072,122 +1204,12 @@ class _PlayerDoubleTapSeekOverlayState extends State<PlayerDoubleTapSeekOverlay>
                       ],
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
-}
-
-class _DoubleTapEdgeArcPainter extends CustomPainter {
-  const _DoubleTapEdgeArcPainter({
-    required this.isForward,
-    required this.progress,
-    required this.color,
-    required this.rimColor,
-  });
-
-  final bool isForward;
-  final double progress;
-  final Color color;
-  final Color rimColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Anchor off the right or left edge and emit 3 staggered progressive waves
-    // rolling outward smoothly (inner bloom -> mid wave -> outer trailing ripple).
-    final cx = isForward ? size.width * 1.06 : -size.width * 0.06;
-    final cy = size.height * 0.5;
-    final t = progress.clamp(0.0, 1.0);
-
-    // Wave 1: Inner core wave (0.00 -> 0.52), rises smoothly and stays anchored
-    final w1 = Curves.easeOutCubic.transform((t / 0.52).clamp(0.0, 1.0));
-    if (w1 > 0.001) {
-      final rx1 = size.width * (0.04 + 0.24 * w1);
-      final ry1 = size.height * (0.24 + 0.28 * w1);
-      final rect1 = Rect.fromCenter(
-        center: Offset(cx, cy),
-        width: rx1 * 2,
-        height: ry1 * 2,
-      );
-      canvas.drawOval(
-        rect1,
-        Paint()
-          ..color = color.withValues(alpha: 0.22 * w1)
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawOval(
-        rect1,
-        Paint()
-          ..color = rimColor.withValues(alpha: 0.36 * w1)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.15,
-      );
-    }
-
-    // Wave 2: Middle rolling wave (0.12 -> 0.78), blooms outward behind Wave 1
-    final raw2 = ((t - 0.12) / 0.66).clamp(0.0, 1.0);
-    final w2 = Curves.easeOutCubic.transform(raw2);
-    if (raw2 > 0.001) {
-      final fade2 = raw2 < 0.7 ? 1.0 : (1.0 - ((raw2 - 0.7) / 0.3) * 0.35);
-      final rx2 = size.width * (0.08 + 0.30 * w2);
-      final ry2 = size.height * (0.30 + 0.38 * w2);
-      final rect2 = Rect.fromCenter(
-        center: Offset(cx, cy),
-        width: rx2 * 2,
-        height: ry2 * 2,
-      );
-      canvas.drawOval(
-        rect2,
-        Paint()
-          ..color = color.withValues(alpha: 0.14 * w2 * fade2)
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawOval(
-        rect2,
-        Paint()
-          ..color = rimColor.withValues(alpha: 0.26 * w2 * fade2)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0,
-      );
-    }
-
-    // Wave 3: Outer feathering ripple (0.24 -> 1.00), expands and dissipates smoothly
-    final raw3 = ((t - 0.24) / 0.76).clamp(0.0, 1.0);
-    final w3 = Curves.easeOutCubic.transform(raw3);
-    if (raw3 > 0.001) {
-      final bell3 = raw3 < 0.35
-          ? (raw3 / 0.35)
-          : (1.0 - ((raw3 - 0.35) / 0.65)).clamp(0.0, 1.0);
-      final rx3 = size.width * (0.14 + 0.35 * w3);
-      final ry3 = size.height * (0.36 + 0.46 * w3);
-      final rect3 = Rect.fromCenter(
-        center: Offset(cx, cy),
-        width: rx3 * 2,
-        height: ry3 * 2,
-      );
-      canvas.drawOval(
-        rect3,
-        Paint()
-          ..color = color.withValues(alpha: 0.09 * bell3)
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawOval(
-        rect3,
-        Paint()
-          ..color = rimColor.withValues(alpha: 0.24 * bell3)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.95,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DoubleTapEdgeArcPainter oldDelegate) =>
-      oldDelegate.isForward != isForward ||
-      oldDelegate.progress != progress ||
-      oldDelegate.color != color;
 }

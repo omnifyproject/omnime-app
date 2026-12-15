@@ -1,9 +1,13 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_service.dart';
 import 'core/models/anime_models.dart';
+import 'core/services/fcm_notification_service.dart';
 import 'core/services/system_notification_service.dart';
 import 'core/theme/omnime_theme.dart';
 import 'core/widgets/network_security_shield.dart';
@@ -40,12 +44,28 @@ bool _isAllowedNotificationRoute(String raw) {
       route.startsWith('/watch/');
 }
 
+final RouteObserver<ModalRoute<void>> omnimeRouteObserver =
+    RouteObserver<ModalRoute<void>>();
+
 final goRouterProvider = Provider<GoRouter>((ref) {
   final authService = ref.read(authServiceProvider);
   final isSignedIn = authService.currentUser != null;
+  final authRefresh = ValueNotifier<int>(0);
+  StreamSubscription<dynamic>? authSub;
+  if (authService.isFirebaseReady) {
+    authSub = authService.authStateChanges().listen((_) {
+      authRefresh.value++;
+    });
+  }
+  ref.onDispose(() {
+    authSub?.cancel();
+    authRefresh.dispose();
+  });
 
   final router = GoRouter(
     initialLocation: isSignedIn ? '/home' : '/onboarding',
+    observers: <NavigatorObserver>[omnimeRouteObserver],
+    refreshListenable: authRefresh,
     redirect: (context, state) {
       // Only enforce auth redirects when Firebase Auth is initialized so
       // headless widget tests without Firebase remain unaffected.
@@ -157,13 +177,14 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           child: const DownloadsScreen(),
         ),
       ),
-      GoRoute(
-        path: '/live-notif-preview',
-        pageBuilder: (context, state) => _slideFadePage(
-          state: state,
-          child: const LiveNotifPreviewScreen(),
+      if (kDebugMode)
+        GoRoute(
+          path: '/live-notif-preview',
+          pageBuilder: (context, state) => _slideFadePage(
+            state: state,
+            child: const LiveNotifPreviewScreen(),
+          ),
         ),
-      ),
       GoRoute(
         path: '/anime/:id',
         pageBuilder: (context, state) {
@@ -203,12 +224,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
     ],
   );
 
-  SystemNotificationService.setOpenRouteHandler((route) {
+  void handleNotificationRoute(String route) {
     final clean = route.trim();
     if (!_isAllowedNotificationRoute(clean)) return;
     if (authService.isFirebaseReady && authService.currentUser == null) return;
     router.push(clean);
-  });
+  }
+
+  SystemNotificationService.setOpenRouteHandler(handleNotificationRoute);
+  FcmNotificationService.setOpenRouteHandler(handleNotificationRoute);
 
   return router;
 });

@@ -23,9 +23,11 @@ class DownloadItem {
     required this.downloadedMb,
     required this.status,
     required this.createdAtMs,
+    this.episodeId,
     this.posterUrl,
     this.assetPoster,
     this.localFilePath,
+    this.errorMessage,
   });
 
   final String id;
@@ -37,25 +39,27 @@ class DownloadItem {
   final double downloadedMb;
   final DownloadStatus status;
   final int createdAtMs;
+  final String? episodeId;
   final String? posterUrl;
   final String? assetPoster;
   final String? localFilePath;
+  final String? errorMessage;
 
   double get progress =>
       totalMb <= 0 ? 0.0 : (downloadedMb / totalMb).clamp(0.0, 1.0);
 
   int get progressPercent => (progress * 100).round().clamp(0, 100);
 
-  int get estimatedSecondsRemaining {
-    final remainingMb = (totalMb - downloadedMb).clamp(0.0, totalMb);
-    if (remainingMb <= 0) return 0;
-    return (remainingMb / 4.8).ceil().clamp(1, 999);
-  }
+  int get estimatedSecondsRemaining => 0;
 
   DownloadItem copyWith({
+    double? totalMb,
     double? downloadedMb,
     DownloadStatus? status,
+    String? episodeId,
     String? localFilePath,
+    String? errorMessage,
+    bool clearError = false,
   }) {
     return DownloadItem(
       id: id,
@@ -63,13 +67,15 @@ class DownloadItem {
       animeTitle: animeTitle,
       episodeNumber: episodeNumber,
       qualityLabel: qualityLabel,
-      totalMb: totalMb,
+      totalMb: totalMb ?? this.totalMb,
       downloadedMb: downloadedMb ?? this.downloadedMb,
       status: status ?? this.status,
       createdAtMs: createdAtMs,
+      episodeId: episodeId ?? this.episodeId,
       posterUrl: posterUrl,
       assetPoster: assetPoster,
       localFilePath: localFilePath ?? this.localFilePath,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
 
@@ -84,9 +90,11 @@ class DownloadItem {
       'downloaded_mb': downloadedMb,
       'status': status.name,
       'created_at_ms': createdAtMs,
+      if (episodeId != null) 'episode_id': episodeId,
       'poster_url': posterUrl,
       'asset_poster': assetPoster,
       'local_file_path': localFilePath,
+      if (errorMessage != null) 'error_message': errorMessage,
     };
   }
 
@@ -101,9 +109,11 @@ class DownloadItem {
       downloadedMb: (json['downloaded_mb'] as num?)?.toDouble() ?? 0.0,
       status: DownloadStatus.fromName(json['status']?.toString()),
       createdAtMs: (json['created_at_ms'] as num?)?.toInt() ?? 0,
+      episodeId: json['episode_id']?.toString(),
       posterUrl: json['poster_url']?.toString(),
       assetPoster: json['asset_poster']?.toString(),
       localFilePath: json['local_file_path']?.toString(),
+      errorMessage: json['error_message']?.toString(),
     );
   }
 }

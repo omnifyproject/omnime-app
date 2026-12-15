@@ -185,8 +185,29 @@ abstract final class HomeCacheStore {
     if (_memorySchedules.containsKey(normalized)) {
       return _memorySchedules[normalized];
     }
-    await preload();
-    return _memorySchedules[normalized];
+    final prefs = await _ensurePrefs();
+    if (prefs == null) return null;
+    try {
+      final raw = prefs.getString('$_schedulePrefix$normalized');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final savedAtMs = (decoded['saved_at_ms'] as num?)?.toInt() ?? 0;
+          final payload = decoded['group'];
+          if (savedAtMs > 0 && payload is Map) {
+            final parsed = CachedPayload<ScheduleDayGroup>(
+              data: ScheduleDayGroup.fromCacheJson(
+                Map<String, dynamic>.from(payload),
+              ),
+              savedAt: DateTime.fromMillisecondsSinceEpoch(savedAtMs),
+            );
+            _memorySchedules[normalized] = parsed;
+            return parsed;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   static Future<void> writeSchedule(ScheduleDayGroup group) async {
@@ -492,7 +513,15 @@ abstract final class HomeCacheStore {
     final key = detail.id.trim();
     if (key.isEmpty || !detail.isFullDetailLoaded) return;
     final now = DateTime.now();
-    // Move to most-recently-used position.
+
+    final prefs = await _ensurePrefs();
+    if (prefs != null) {
+      try {
+        _loadDetailsFromPrefs(prefs);
+      } catch (_) {}
+    }
+
+    // Move to most-recently-used position and enforce LRU cap.
     _memoryDetails.remove(key);
     _memoryDetails[key] = CachedPayload<AnimeDetail>(
       data: detail,
@@ -502,18 +531,8 @@ abstract final class HomeCacheStore {
       _memoryDetails.remove(_memoryDetails.keys.first);
     }
 
-    final prefs = await _ensurePrefs();
     if (prefs == null) return;
     try {
-      _loadDetailsFromPrefs(prefs);
-      _memoryDetails.remove(key);
-      _memoryDetails[key] = CachedPayload<AnimeDetail>(
-        data: detail,
-        savedAt: now,
-      );
-      while (_memoryDetails.length > _maxCachedDetails) {
-        _memoryDetails.remove(_memoryDetails.keys.first);
-      }
       final serialized = <String, dynamic>{};
       for (final entry in _memoryDetails.entries) {
         serialized[entry.key] = <String, dynamic>{

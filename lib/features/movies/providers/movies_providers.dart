@@ -10,11 +10,6 @@ import '../../home/providers/home_providers.dart';
 /// Selected genre filter on `06 / Movies - Omnime` (`Semua`, `Action`, `Drama`, `Thriller`, `Sci-Fi`).
 final selectedMovieGenreProvider = StateProvider<String>((ref) => 'Semua');
 
-/// Selected content-type filter on Movies: `Semua` (anime + live-action film),
-/// `Anime` (exclude live-action), or `Film` (only live-action). Filtered client-side
-/// from the `category` field on each catalog item.
-final selectedMovieCategoryProvider = StateProvider<String>((ref) => 'Semua');
-
 /// Indicates whether the Movies catalog is currently fetching the next page.
 final moviesLoadingMoreProvider = StateProvider<bool>((ref) => false);
 
@@ -34,63 +29,58 @@ class MoviesCatalogNotifier extends AsyncNotifier<MoviesCatalogData> {
   bool _revalidating = false;
   bool _loadingMore = false;
 
-  /// Maps the UI category chip to the API `?category=` value (`null` = all/mixed).
-  String? get _categoryParam {
-    final selection = ref.read(selectedMovieCategoryProvider);
-    if (selection == 'Anime') return 'anime';
-    if (selection == 'Film') return 'film';
-    return null;
+  static MoviesCatalogData _animeOnly(MoviesCatalogData data) {
+    final clean = data.items
+        .where((it) => !it.id.startsWith('film/'))
+        .toList(growable: false);
+    if (clean.length == data.items.length) return data;
+    return data.copyWith(items: clean);
   }
 
   @override
   FutureOr<MoviesCatalogData> build() {
     final uid = ref.watch(_moviesAuthUidProvider);
-    // Rebuild (showing the loading skeleton) whenever the category filter changes.
-    final selection = ref.watch(selectedMovieCategoryProvider);
-    final category = selection == 'Anime'
-        ? 'anime'
-        : selection == 'Film'
-            ? 'film'
-            : null;
     if (uid == null) {
       return MoviesCatalogData.seedFallback();
     }
 
-    // Non-default categories are filtered server-side; the shared single-slot cache
-    // only holds the default ('Semua') mixed catalog.
-    if (category != null) {
-      return _loadFromDiskOrNetwork(category);
-    }
-
     final memCached = HomeCacheStore.memoryMovies;
     if (memCached != null && memCached.data.items.isNotEmpty) {
-      if (!memCached.isFresh(_freshTtl)) {
-        unawaited(_revalidateInBackground());
+      final filtered = _animeOnly(memCached.data);
+      if (filtered.items.isNotEmpty) {
+        if (!memCached.isFresh(_freshTtl) ||
+            filtered.items.length != memCached.data.items.length) {
+          unawaited(_revalidateInBackground());
+        }
+        return filtered;
       }
-      return memCached.data;
     }
 
     return _loadFromDiskOrNetwork();
   }
 
-  Future<MoviesCatalogData> _loadFromDiskOrNetwork([String? category]) async {
-    if (category == null) {
-      final diskCached = await HomeCacheStore.readMovies();
-      if (diskCached != null && diskCached.data.items.isNotEmpty) {
-        if (!diskCached.isFresh(_freshTtl)) {
+  Future<MoviesCatalogData> _loadFromDiskOrNetwork() async {
+    final diskCached = await HomeCacheStore.readMovies();
+    if (diskCached != null && diskCached.data.items.isNotEmpty) {
+      final filtered = _animeOnly(diskCached.data);
+      if (filtered.items.isNotEmpty) {
+        if (!diskCached.isFresh(_freshTtl) ||
+            filtered.items.length != diskCached.data.items.length) {
           unawaited(_revalidateInBackground());
         }
-        return diskCached.data;
+        return filtered;
       }
     }
 
     final repo = ref.read(omnifyRepositoryProvider);
-    final fresh = await repo.fetchMoviesCatalogPage(
-      page: 1,
-      perPage: _perPage,
-      category: category,
+    final fresh = _animeOnly(
+      await repo.fetchMoviesCatalogPage(
+        page: 1,
+        perPage: _perPage,
+        category: 'anime',
+      ),
     );
-    if (category == null && fresh.items.isNotEmpty) {
+    if (fresh.items.isNotEmpty) {
       unawaited(HomeCacheStore.writeMovies(fresh));
     }
     return fresh;
@@ -101,9 +91,12 @@ class MoviesCatalogNotifier extends AsyncNotifier<MoviesCatalogData> {
     _revalidating = true;
     try {
       final repo = ref.read(omnifyRepositoryProvider);
-      final fresh = await repo.fetchMoviesCatalogPage(
-        page: 1,
-        perPage: _perPage,
+      final fresh = _animeOnly(
+        await repo.fetchMoviesCatalogPage(
+          page: 1,
+          perPage: _perPage,
+          category: 'anime',
+        ),
       );
       if (fresh.items.isEmpty) return;
 
@@ -140,14 +133,15 @@ class MoviesCatalogNotifier extends AsyncNotifier<MoviesCatalogData> {
 
     final repo = ref.read(omnifyRepositoryProvider);
     try {
-      final category = _categoryParam;
-      final fresh = await repo.fetchMoviesCatalogPage(
-        page: 1,
-        perPage: _perPage,
-        category: category,
+      final fresh = _animeOnly(
+        await repo.fetchMoviesCatalogPage(
+          page: 1,
+          perPage: _perPage,
+          category: 'anime',
+        ),
       );
       if (fresh.items.isNotEmpty) {
-        if (category == null) await HomeCacheStore.writeMovies(fresh);
+        await HomeCacheStore.writeMovies(fresh);
         state = AsyncData<MoviesCatalogData>(fresh);
       }
     } catch (error, stackTrace) {
@@ -173,10 +167,12 @@ class MoviesCatalogNotifier extends AsyncNotifier<MoviesCatalogData> {
     try {
       final nextPage = current.currentPage + 1;
       final repo = ref.read(omnifyRepositoryProvider);
-      final pageData = await repo.fetchMoviesCatalogPage(
-        page: nextPage,
-        perPage: _perPage,
-        category: _categoryParam,
+      final pageData = _animeOnly(
+        await repo.fetchMoviesCatalogPage(
+          page: nextPage,
+          perPage: _perPage,
+          category: 'anime',
+        ),
       );
       final merged = _mergeUnique(current.items, pageData.items);
       final addedAny = merged.length > current.items.length;

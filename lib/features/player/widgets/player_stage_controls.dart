@@ -4,7 +4,7 @@ import '../../../core/theme/omnime_colors.dart';
 import '../../../core/widgets/liquid_glass.dart';
 import '../models/stream_models.dart';
 
-class PlayerScrubberBar extends StatelessWidget {
+class PlayerScrubberBar extends StatefulWidget {
   const PlayerScrubberBar({
     super.key,
     required this.position,
@@ -23,52 +23,89 @@ class PlayerScrubberBar extends StatelessWidget {
   final ValueChanged<Duration> onSeek;
 
   @override
+  State<PlayerScrubberBar> createState() => _PlayerScrubberBarState();
+}
+
+class _PlayerScrubberBarState extends State<PlayerScrubberBar> {
+  double? _dragFraction;
+
+  @override
   Widget build(BuildContext context) {
-    final total = duration.inSeconds > 0 ? duration.inSeconds : 1;
-    final playedFraction = (position.inSeconds / total).clamp(0.0, 1.0);
-    final bufferedFraction = (buffered.inSeconds / total).clamp(0.0, 1.0);
-    final opStartFraction =
-        introSkip != null ? (introSkip!.startSeconds / total).clamp(0.0, 1.0) : 0.0;
-    final opEndFraction =
-        introSkip != null ? (introSkip!.endSeconds / total).clamp(0.0, 1.0) : 0.0;
-    final edStartFraction =
-        endingSkip != null ? (endingSkip!.startSeconds / total).clamp(0.0, 1.0) : 0.0;
-    final edEndFraction =
-        endingSkip != null ? (endingSkip!.endSeconds / total).clamp(0.0, 1.0) : 0.0;
+    final totalMs =
+        widget.duration.inMilliseconds > 0 ? widget.duration.inMilliseconds : 1;
+    final totalSec = widget.duration.inSeconds > 0 ? widget.duration.inSeconds : 1;
+    final playedFraction = (_dragFraction ??
+            (widget.position.inMilliseconds / totalMs))
+        .clamp(0.0, 1.0);
+    final bufferedFraction =
+        (widget.buffered.inMilliseconds / totalMs).clamp(0.0, 1.0);
+    final opStartFraction = widget.introSkip != null
+        ? (widget.introSkip!.startSeconds / totalSec).clamp(0.0, 1.0)
+        : 0.0;
+    final opEndFraction = widget.introSkip != null
+        ? (widget.introSkip!.endSeconds / totalSec).clamp(0.0, 1.0)
+        : 0.0;
+    final edStartFraction = widget.endingSkip != null
+        ? (widget.endingSkip!.startSeconds / totalSec).clamp(0.0, 1.0)
+        : 0.0;
+    final edEndFraction = widget.endingSkip != null
+        ? (widget.endingSkip!.endSeconds / totalSec).clamp(0.0, 1.0)
+        : 0.0;
+    final isDragging = _dragFraction != null;
+    final knobSize = isDragging ? 15.0 : 12.0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth > 0 ? constraints.maxWidth : 1.0;
 
-        void seekAt(double dx) {
-          final frac = (dx / width).clamp(0.0, 1.0);
-          onSeek(Duration(seconds: (total * frac).round()));
+        double fractionFor(double dx) => (dx / width).clamp(0.0, 1.0);
+
+        void commitSeek(double frac) {
+          widget.onSeek(
+            Duration(milliseconds: (totalMs * frac).round()),
+          );
         }
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => seekAt(d.localPosition.dx),
-          onHorizontalDragUpdate: (d) => seekAt(d.localPosition.dx),
+          onTapDown: (d) {
+            final frac = fractionFor(d.localPosition.dx);
+            commitSeek(frac);
+          },
+          onHorizontalDragStart: (d) {
+            setState(() => _dragFraction = fractionFor(d.localPosition.dx));
+          },
+          onHorizontalDragUpdate: (d) {
+            setState(() => _dragFraction = fractionFor(d.localPosition.dx));
+          },
+          onHorizontalDragEnd: (_) {
+            final frac = _dragFraction;
+            setState(() => _dragFraction = null);
+            if (frac != null) commitSeek(frac);
+          },
+          onHorizontalDragCancel: () {
+            setState(() => _dragFraction = null);
+          },
           child: SizedBox(
-            height: 20,
+            height: 24,
             child: Stack(
               alignment: Alignment.centerLeft,
               children: [
                 Container(
-                  height: 3.5,
+                  height: 4.0,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
+                    color: Colors.white.withValues(alpha: 0.19),
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                FractionallySizedBox(
-                  widthFactor: bufferedFraction,
-                  child: Container(
-                    height: 3.5,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.44),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  width: width * bufferedFraction,
+                  height: 4.0,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.33),
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
                 if (opEndFraction > opStartFraction)
@@ -77,7 +114,7 @@ class PlayerScrubberBar extends StatelessWidget {
                     width: (width * (opEndFraction - opStartFraction))
                         .clamp(4.0, width),
                     child: Container(
-                      height: 3.5,
+                      height: 4.0,
                       decoration: BoxDecoration(
                         color: OmnimeColors.warningAmber.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(999),
@@ -90,37 +127,40 @@ class PlayerScrubberBar extends StatelessWidget {
                     width: (width * (edEndFraction - edStartFraction))
                         .clamp(4.0, width),
                     child: Container(
-                      height: 3.5,
+                      height: 4.0,
                       decoration: BoxDecoration(
                         color: OmnimeColors.accentBlue.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),
                   ),
-                FractionallySizedBox(
-                  widthFactor: playedFraction,
-                  child: Container(
-                    height: 3.5,
-                    decoration: BoxDecoration(
-                      color: OmnimeColors.primaryBlue,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
+                AnimatedContainer(
+                  duration: isDragging
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  curve: Curves.linear,
+                  width: width * playedFraction,
+                  height: 4.0,
+                  decoration: BoxDecoration(
+                    color: OmnimeColors.primaryBlue,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                Positioned(
-                  left: (width * playedFraction - 6).clamp(0.0, width - 12),
-                  child: Container(
-                    width: 12,
-                    height: 12,
-                    decoration: BoxDecoration(
+                AnimatedPositioned(
+                  duration: isDragging
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  curve: Curves.linear,
+                  left: (width * playedFraction - knobSize / 2)
+                      .clamp(0.0, (width - knobSize).clamp(0.0, width)),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    curve: Curves.easeOutCubic,
+                    width: knobSize,
+                    height: knobSize,
+                    decoration: const BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: OmnimeColors.primaryBlue.withValues(alpha: 0.7),
-                          blurRadius: 6,
-                        ),
-                      ],
                     ),
                   ),
                 ),

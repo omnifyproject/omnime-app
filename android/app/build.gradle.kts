@@ -46,12 +46,15 @@ android {
 
     buildTypes {
         release {
-            // Uses android/key.properties when configured for Play Store release;
-            // falls back to debug key only for local test builds.
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            val allowDebugReleaseSigning =
+                project.findProperty("allowDebugReleaseSigning")?.toString() == "true"
+            signingConfig = when {
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                allowDebugReleaseSigning -> signingConfigs.getByName("debug")
+                else -> throw org.gradle.api.GradleException(
+                    "Missing android/key.properties for release signing. " +
+                        "Provide key.properties or pass -PallowDebugReleaseSigning=true for local tests."
+                )
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -71,4 +74,12 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Already bundled transitively by video_player_android (0 KB extra APK size);
+    // declared explicitly so MainActivity can remux CMAF fMP4 / MPEG-TS HLS segments
+    // to standard MP4 in-process without relying on Android's buggy MediaExtractor IPC.
+    implementation("androidx.media3:media3-extractor:1.9.2")
+    implementation("androidx.media3:media3-datasource:1.9.2")
 }

@@ -47,6 +47,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final playingNow = _videoController != null
         ? _videoController!.value.isPlaying
         : _isPlaying;
+    if (_isRouteCovered) return;
     final epThumb = _episodeThumbForCurrent(detail);
     final sig =
         '${detail.id}|$_currentEpisodeNumber|$playingNow|${detail.posterUrl ?? ''}|${epThumb ?? detail.bannerUrl ?? ''}';
@@ -355,7 +356,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
       _showDoubleTapRipple = true;
     });
     _doubleTapTimer?.cancel();
-    _doubleTapTimer = Timer(const Duration(milliseconds: 900), () {
+    _doubleTapTimer = Timer(const Duration(milliseconds: 950), () {
       _mutate(() {
         _showDoubleTapRipple = false;
         _doubleTapAccumulatedSec = 0;
@@ -540,6 +541,8 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
   void _enterFloatingPip() {
     if (_handedOffToPip || !mounted) return;
     HapticFeedback.lightImpact();
+    // Cancel any in-flight resolution hot-swap so it cannot dual-play or dispose the handed-off controller.
+    _pendingSwapToken++;
     final detail = _resolvedDetail();
     final epThumb = _episodeThumbForCurrent(detail);
     // Detach live controller before mounting FloatingPipOverlay and pop on the

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -168,7 +170,10 @@ class UserProfileRepository {
     }).handleError((_) {});
   }
 
-  /// Real-time stream of continue-watching items from `users/{uid}/watch_progress`.
+  static const int maxContinueWatchingItems = 10;
+
+  /// Real-time stream of continue-watching items from `users/{uid}/watch_progress`,
+  /// capped to the 10 most recently watched titles.
   Stream<List<WatchProgressEntry>> watchContinueWatching(String uid) {
     final col = _progressCol(uid);
     if (col == null) {
@@ -182,7 +187,7 @@ class UserProfileRepository {
           .map(WatchProgressEntry.fromFirestore)
           .toList(growable: false);
       list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      return list;
+      return list.take(maxContinueWatchingItems).toList(growable: false);
     }).handleError((_) {});
   }
 
@@ -273,6 +278,7 @@ class UserProfileRepository {
             'updatedAt': FieldValue.serverTimestamp(),
           });
           await batch.commit();
+          unawaited(_pruneExcessContinueWatching(uid));
           return;
         } on FirebaseException catch (e) {
           if (e.code == 'not-found') {
@@ -286,6 +292,7 @@ class UserProfileRepository {
                 'updatedAt': FieldValue.serverTimestamp(),
               });
               await retryBatch.commit();
+              unawaited(_pruneExcessContinueWatching(uid));
               return;
             }
           } else {
@@ -296,6 +303,31 @@ class UserProfileRepository {
     }
 
     await col.doc(docId).set(progressData);
+    unawaited(_pruneExcessContinueWatching(uid));
+  }
+
+  /// Keeps only the 10 most recent entries in `users/{uid}/watch_progress`.
+  Future<void> _pruneExcessContinueWatching(String uid) async {
+    final db = _db;
+    final col = _progressCol(uid);
+    if (db == null || col == null) return;
+    try {
+      final snap = await col.get();
+      if (snap.docs.length <= maxContinueWatchingItems) return;
+      final ordered = snap.docs
+          .map((doc) => (doc: doc, entry: WatchProgressEntry.fromFirestore(doc)))
+          .toList(growable: false)
+        ..sort((a, b) => b.entry.updatedAt.compareTo(a.entry.updatedAt));
+      final staleRefs = ordered
+          .skip(maxContinueWatchingItems)
+          .map((item) => item.doc.reference)
+          .toList(growable: false);
+      if (staleRefs.isNotEmpty) {
+        await _deleteReferencesInChunks(db, staleRefs);
+      }
+    } catch (_) {
+      // Best-effort pruning; stream already caps to 10 items.
+    }
   }
 
   /// Marks an episode as completed, records history, clears active progress,

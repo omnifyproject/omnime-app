@@ -9,6 +9,12 @@ import '../services/device_controls_service.dart';
 import '../theme/omnime_colors.dart';
 import 'liquid_glass.dart';
 
+/// Reference-counted suppression for the floating offline banner (e.g. while
+/// watching a local offline MP4 or browsing the offline Downloads screen).
+/// Any screen increments on enter and decrements on dispose so nested routes
+/// (Downloads -> Offline Player -> Back to Downloads) keep the banner hidden.
+final suppressOfflineBannerCountProvider = StateProvider<int>((ref) => 0);
+
 /// Global floating iOS 26 Liquid Glass connectivity indicator mounted above all
 /// routes. Clearly notifies the user when the device has no internet connection
 /// (`Anda tidak terhubung ke internet`) with one-tap retry & offline Downloads access.
@@ -37,13 +43,14 @@ class _OmnimeOfflineBannerState extends ConsumerState<OmnimeOfflineBanner> {
   @override
   Widget build(BuildContext context) {
     final status = ref.watch(networkStatusProvider);
+    final suppressed = ref.watch(suppressOfflineBannerCountProvider) > 0;
     ref.listen<bool>(isOfflineProvider, (prev, next) {
       if (prev == false && next == true && _minimized) {
         setState(() => _minimized = false);
       }
     });
 
-    if (!status.isOffline && !status.justReconnected) {
+    if ((!status.isOffline || suppressed) && !status.justReconnected) {
       return const SizedBox.shrink();
     }
 

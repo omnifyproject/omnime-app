@@ -48,4 +48,43 @@ void main() {
       'https://x.test/a.mp4',
     );
   });
+
+  test('StreamUrlSecurity blocks cross-tenant sibling domains and strips unsafe headers', () {
+    expect(
+      StreamUrlSecurity.isSameOriginOrSubdomain('cdn.example.com', 'example.com'),
+      isTrue,
+    );
+    expect(
+      StreamUrlSecurity.isSameOriginOrSubdomain('evil.r2.dev', 'good.r2.dev'),
+      isFalse,
+    );
+    expect(
+      StreamUrlSecurity.isSameOriginOrSubdomain('attacker.cloudfront.net', 'app.cloudfront.net'),
+      isFalse,
+    );
+
+    final parsed = EpisodeStreamData.fromJson(
+      <String, dynamic>{
+        'episode_id': 'hdr-ep-1',
+        'streams': <dynamic>[
+          <String, dynamic>{
+            'server': 'Server 1',
+            'quality': '720p',
+            'stream_url': 'https://anime.omnifylabs.sbs/proxy/stream/tok1',
+            'format': 'mp4',
+            'headers': <String, dynamic>{
+              'Referer': 'https://anime.omnifylabs.sbs/',
+              'Cookie': 'session=stolen',
+              'Authorization': 'Bearer leaked',
+            },
+          },
+        ],
+      },
+      episodeId: 'hdr-ep-1',
+    );
+    final hdrs = parsed.servers.first.headers;
+    expect(hdrs['Referer'], 'https://anime.omnifylabs.sbs/');
+    expect(hdrs.containsKey('Cookie'), isFalse);
+    expect(hdrs.containsKey('Authorization'), isFalse);
+  });
 }

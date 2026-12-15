@@ -2518,9 +2518,16 @@ void main() {
     expect(
       StreamUrlSecurity.isSameOriginOrSubdomain(
         'cdn.megacloud.blog',
-        'embed.megacloud.blog',
+        'megacloud.blog',
       ),
       isTrue,
+    );
+    expect(
+      StreamUrlSecurity.isSameOriginOrSubdomain(
+        'cdn.megacloud.blog',
+        'embed.megacloud.blog',
+      ),
+      isFalse,
     );
     expect(
       StreamUrlSecurity.isSameOriginOrSubdomain(
@@ -2534,7 +2541,7 @@ void main() {
         'cdn.example.co.id',
         'player.example.co.id',
       ),
-      isTrue,
+      isFalse,
     );
     expect(
       StreamUrlSecurity.isSameOriginOrSubdomain(

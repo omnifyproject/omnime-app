@@ -78,7 +78,6 @@ class AuthService {
 
   static bool isGoogleAuthenticatedUser(User? user) {
     if (user == null || user.isAnonymous) return false;
-    if (user.providerData.isEmpty) return true;
     return user.providerData.any((info) => info.providerId == 'google.com');
   }
 

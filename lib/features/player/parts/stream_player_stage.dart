@@ -32,6 +32,42 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
     return LayoutBuilder(
       builder: (context, constraints) {
         final stageWidth = constraints.maxWidth;
+        final stageHeight = constraints.maxHeight;
+        final videoAspect = (_videoController != null &&
+                _videoController!.value.isInitialized &&
+                _videoController!.value.aspectRatio > 0)
+            ? _videoController!.value.aspectRatio
+            : (16 / 9);
+        // Compute the exact visible video frame bounds inside the stage so
+        // overlays like the double-tap seek ripple never spill onto letterbox
+        // or status-bar black bars.
+        final double videoFrameTop;
+        final double videoFrameBottom;
+        final double videoFrameLeft;
+        final double videoFrameRight;
+        if (stageWidth > 0 && stageHeight > 0) {
+          final stageAspect = stageWidth / stageHeight;
+          if (stageAspect < videoAspect) {
+            final frameH = stageWidth / videoAspect;
+            final padY = ((stageHeight - frameH) / 2).clamp(0.0, stageHeight);
+            videoFrameTop = padY;
+            videoFrameBottom = padY;
+            videoFrameLeft = 0.0;
+            videoFrameRight = 0.0;
+          } else {
+            final frameW = stageHeight * videoAspect;
+            final padX = ((stageWidth - frameW) / 2).clamp(0.0, stageWidth);
+            videoFrameTop = 0.0;
+            videoFrameBottom = 0.0;
+            videoFrameLeft = padX;
+            videoFrameRight = padX;
+          }
+        } else {
+          videoFrameTop = 0.0;
+          videoFrameBottom = 0.0;
+          videoFrameLeft = 0.0;
+          videoFrameRight = 0.0;
+        }
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -341,7 +377,9 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                         ),
                       ],
                       if (isLandscape) ...[
-                        if (availableQualities.isNotEmpty) ...[
+                        if (availableQualities.isNotEmpty &&
+                            (!ref.watch(isOfflineProvider) ||
+                                !_playingOfflineFile)) ...[
                           const SizedBox(width: 6),
                           StagePillButton(
                             onTap: _openQualitySheet,
@@ -383,9 +421,30 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                 ),
               ),
             if (!inSystemPip &&
+                (_isBuffering ||
+                    (!_playingOfflineFile && streamAsync.isLoading)) &&
+                !_isSwitchingResolution &&
+                !hasError &&
+                !_showDoubleTapRipple &&
+                !_usingWebEmbed)
+              Center(
+                child: PlayerBufferingHud(
+                  isInitialLoad:
+                      !_playingOfflineFile &&
+                      (streamAsync.isLoading || _activeStreamData == null),
+                  qualityLabel: activeQualityLabel,
+                  bufferedLabel: _duration.inSeconds > 0
+                      ? 'Buffer ${formatPlayerClock(_buffered)}'
+                      : 'Menyiapkan pemutar',
+                  isLandscape: isLandscape,
+                ),
+              ),
+            if (!inSystemPip &&
                 _controlsVisible &&
                 !_isLocked &&
                 !_isSwitchingResolution &&
+                !(_isBuffering ||
+                    (!_playingOfflineFile && streamAsync.isLoading)) &&
                 !hasError &&
                 !_showDoubleTapRipple &&
                 !_showBrightnessHud &&
@@ -418,7 +477,9 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                           borderWidth: 1.3,
                           showShadow: false,
                           child: Center(
-                            child: (_isBuffering || streamAsync.isLoading)
+                            child: (_isBuffering ||
+                                    (!_playingOfflineFile &&
+                                        streamAsync.isLoading))
                                 ? const SizedBox(
                                     width: 22,
                                     height: 22,
@@ -559,11 +620,18 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                 ),
               ),
             if (!inSystemPip) ...[
-              PlayerDoubleTapSeekOverlay(
-                isForward: _doubleTapForward,
-                accumulatedSeconds: _doubleTapAccumulatedSec,
-                visible: _showDoubleTapRipple,
-                tapNonce: _doubleTapNonce,
+              Positioned(
+                top: videoFrameTop,
+                bottom: videoFrameBottom,
+                left: videoFrameLeft,
+                right: videoFrameRight,
+                child: PlayerDoubleTapSeekOverlay(
+                  isForward: _doubleTapForward,
+                  accumulatedSeconds: _doubleTapAccumulatedSec,
+                  visible: _showDoubleTapRipple,
+                  tapNonce: _doubleTapNonce,
+                  isLandscape: isLandscape,
+                ),
               ),
               PlayerGestureHudOverlay(
                 brightness: _brightness,

@@ -66,7 +66,100 @@ abstract final class SystemNotificationService {
 
   static void setOpenRouteHandler(OpenRouteCallback? callback) {
     _openRouteCallback = callback;
-    if (callback != null) _ensureMethodCallHandler();
+    if (callback != null) {
+      _ensureMethodCallHandler();
+      if (_isAndroid) {
+        _channel.invokeMethod<String>('consumePendingRoute').then((route) {
+          final clean = route?.trim() ?? '';
+          if (clean.isNotEmpty) {
+            _openRouteCallback?.call(clean);
+          }
+        }).catchError((Object _) {});
+      }
+    }
+  }
+
+  /// Reads real Android internal storage stats (`totalGb`, `availableGb`, `usedGb`).
+  static Future<({double totalGb, double availableGb, double usedGb})?>
+      getDeviceStorageInfo() async {
+    if (!_isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getDeviceStorage',
+      );
+      if (raw == null) return null;
+      final total = (raw['totalBytes'] as num?)?.toDouble() ?? 0;
+      final avail = (raw['availableBytes'] as num?)?.toDouble() ?? 0;
+      final used = (raw['usedBytes'] as num?)?.toDouble() ?? 0;
+      if (total <= 0) return null;
+      const gb = 1024.0 * 1024.0 * 1024.0;
+      return (
+        totalGb: total / gb,
+        availableGb: avail / gb,
+        usedGb: used / gb,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Returns Android's `/Android/media/<package>/Omnime` directory path so
+  /// offline `.mp4` downloads are visible in ZArchiver, File Manager, Gallery,
+  /// and shareable directly (e.g. WhatsApp Status) without storage permissions.
+  static Future<String?> getOfflineDownloadsDir() async {
+    if (!_isAndroid) return null;
+    try {
+      final path = await _channel.invokeMethod<String>('getOfflineDownloadsDir');
+      return (path != null && path.trim().isNotEmpty) ? path.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Triggers Android MediaScanner on a saved or deleted `.mp4` file so
+  /// Gallery & share sheets (WhatsApp, etc.) reflect it immediately.
+  static Future<void> scanMediaFile(String path) async {
+    if (!_isAndroid || path.trim().isEmpty) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'scanMediaFile',
+        <String, dynamic>{'path': path},
+      );
+    } catch (_) {}
+  }
+
+  /// Remuxes downloaded HLS video (and optional separate audio) segments into a
+  /// standard `.mp4` container using Android's native `MediaExtractor` +
+  /// `MediaMuxer`. Returns `(ok, errorMessage)`.
+  static Future<({bool ok, String? error})> remuxHlsToMp4({
+    String? videoInitPath,
+    required List<String> videoSegmentPaths,
+    String? audioInitPath,
+    List<String> audioSegmentPaths = const <String>[],
+    required String outputPath,
+  }) async {
+    if (!_isAndroid || videoSegmentPaths.isEmpty || outputPath.trim().isEmpty) {
+      return (ok: false, error: 'Daftar segmen video kosong');
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'remuxHlsToMp4',
+        <String, dynamic>{
+          if (videoInitPath != null && videoInitPath.isNotEmpty)
+            'videoInitPath': videoInitPath,
+          'videoSegmentPaths': videoSegmentPaths,
+          if (audioInitPath != null && audioInitPath.isNotEmpty)
+            'audioInitPath': audioInitPath,
+          'audioSegmentPaths': audioSegmentPaths,
+          'outputPath': outputPath,
+        },
+      );
+      final ok = raw?['ok'] == true;
+      final err = raw?['error']?.toString();
+      return (ok: ok, error: err);
+    } catch (e) {
+      return (ok: false, error: e.toString());
+    }
   }
 
   static int notificationIdForKey(String key) {
@@ -113,6 +206,7 @@ abstract final class SystemNotificationService {
     required int downloadedMb,
     required int totalMb,
     required int etaSeconds,
+    String speedLabel = '',
     required bool isPaused,
     String? posterUrl,
   }) async {
@@ -132,6 +226,7 @@ abstract final class SystemNotificationService {
           'downloadedMb': downloadedMb,
           'totalMb': totalMb,
           'etaSeconds': etaSeconds,
+          'speedLabel': speedLabel,
           'isPaused': isPaused,
           if (posterUrl != null && posterUrl.trim().isNotEmpty)
             'posterUrl': posterUrl.trim(),
@@ -248,6 +343,39 @@ abstract final class SystemNotificationService {
         },
       );
       return posted ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Schedules a native Android AlarmManager notification so airing reminders
+  /// fire even when the app is closed.
+  static Future<bool> scheduleNotification({
+    required String stableKey,
+    required DateTime triggerAt,
+    required String title,
+    required String body,
+    String? subText,
+    String? route,
+  }) async {
+    if (!_isAndroid) return false;
+    final now = DateTime.now();
+    if (!triggerAt.isAfter(now)) return false;
+    _ensureMethodCallHandler();
+    try {
+      final id = notificationIdForKey('sched_$stableKey');
+      final ok = await _channel.invokeMethod<bool>(
+        'scheduleNotification',
+        <String, dynamic>{
+          'id': id,
+          'triggerAtMs': triggerAt.millisecondsSinceEpoch,
+          'title': title,
+          'body': body,
+          if (subText != null && subText.trim().isNotEmpty) 'subText': subText,
+          if (route != null && route.trim().isNotEmpty) 'route': route.trim(),
+        },
+      );
+      return ok ?? false;
     } catch (_) {
       return false;
     }

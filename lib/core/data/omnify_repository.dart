@@ -144,41 +144,60 @@ class OmnifyRepository {
     int? fallbackEpisodeNumber,
   }) async {
     final sw = Stopwatch()..start();
-    final response = await _dio.get<dynamic>(
-      '/anime/episode',
-      queryParameters: <String, dynamic>{'id': id},
-      options: Options(
-        receiveTimeout: const Duration(seconds: 14),
-        sendTimeout: const Duration(seconds: 8),
-      ),
-    );
+    const maxAttempts = 2;
 
-    final raw = response.data;
-    if (raw is Map<String, dynamic>) {
-      final data = raw['data'] is Map
-          ? Map<String, dynamic>.from(raw['data'] as Map)
-          : raw;
-      final parsed = EpisodeStreamData.fromJson(
-        data,
-        episodeId: id,
-        fallbackTitle: fallbackTitle,
-        fallbackEpisodeNumber: fallbackEpisodeNumber,
-      );
-      if (kDebugMode) {
-        final sampleSrv = parsed.servers
-            .take(2)
-            .map((s) => '${s.name}[${s.quality},direct=${s.isDirectVideo}]')
-            .toList();
-        debugPrint(
-          '[Omnify] /anime/episode?id=$id ok in ${sw.elapsedMilliseconds}ms '
-          '(keys=${data.keys.toList()}, servers=${parsed.servers.length}, '
-          'qualities=${parsed.qualities.map((q) => q.label).toList()}, '
-          'sample=$sampleSrv, skip_times=${data['skip_times']})',
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        final response = await _dio.get<dynamic>(
+          '/anime/episode',
+          queryParameters: <String, dynamic>{'id': id},
+          options: Options(
+            receiveTimeout: const Duration(seconds: 20),
+            sendTimeout: const Duration(seconds: 8),
+          ),
         );
+
+        final raw = response.data;
+        if (raw is Map<String, dynamic>) {
+          final data = raw['data'] is Map
+              ? Map<String, dynamic>.from(raw['data'] as Map)
+              : raw;
+          final parsed = EpisodeStreamData.fromJson(
+            data,
+            episodeId: id,
+            fallbackTitle: fallbackTitle,
+            fallbackEpisodeNumber: fallbackEpisodeNumber,
+          );
+          if (kDebugMode) {
+            final sampleSrv = parsed.servers
+                .take(2)
+                .map((s) => '${s.name}[${s.quality},direct=${s.isDirectVideo}]')
+                .toList();
+            debugPrint(
+              '[Omnify] /anime/episode?id=$id ok in ${sw.elapsedMilliseconds}ms '
+              '(attempt=$attempt, keys=${data.keys.toList()}, servers=${parsed.servers.length}, '
+              'qualities=${parsed.qualities.map((q) => q.label).toList()}, '
+              'sample=$sampleSrv, skip_times=${data['skip_times']})',
+            );
+          }
+          return parsed;
+        }
+        throw StateError('Format stream episode tidak valid untuk id=$id');
+      } on DioException catch (err) {
+        final status = err.response?.statusCode;
+        final isRetryable = attempt < maxAttempts &&
+            (err.type == DioExceptionType.receiveTimeout ||
+                err.type == DioExceptionType.connectionTimeout ||
+                err.type == DioExceptionType.connectionError ||
+                (status != null && status >= 500 && status != 501));
+        if (isRetryable) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          continue;
+        }
+        rethrow;
       }
-      return parsed;
     }
-    throw StateError('Format stream episode tidak valid untuk id=$id');
+    throw StateError('Gagal memuat stream episode untuk id=$id');
   }
 
   /// Fetches full anime detail (`GET /anime/detail?id=<animeId>`) including
@@ -225,7 +244,7 @@ class OmnifyRepository {
           '/anime/detail',
           queryParameters: <String, dynamic>{'id': id},
           options: Options(
-            receiveTimeout: const Duration(seconds: 14),
+            receiveTimeout: const Duration(seconds: 20),
             sendTimeout: const Duration(seconds: 8),
           ),
         );
@@ -250,13 +269,14 @@ class OmnifyRepository {
         throw StateError('Format detail anime tidak valid untuk id=$id');
       } on DioException catch (err) {
         final status = err.response?.statusCode;
-        final isFastTransient = attempt < maxAttempts &&
-            sw.elapsedMilliseconds < 3500 &&
-            (err.type == DioExceptionType.connectionError ||
+        final isRetryable = attempt < maxAttempts &&
+            (err.type == DioExceptionType.receiveTimeout ||
+                err.type == DioExceptionType.connectionTimeout ||
+                err.type == DioExceptionType.connectionError ||
                 err.type == DioExceptionType.unknown ||
-                (status != null && status >= 500 && status != 504));
-        if (isFastTransient) {
-          await Future<void>.delayed(const Duration(milliseconds: 280));
+                (status != null && status >= 500));
+        if (isRetryable) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
           continue;
         }
         if (kDebugMode) {

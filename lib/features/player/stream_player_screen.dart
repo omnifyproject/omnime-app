@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../app.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/data/user_profile_repository.dart';
 import '../../core/models/anime_detail_models.dart';
@@ -24,10 +25,14 @@ import '../../core/theme/omnime_colors.dart';
 import '../../core/theme/omnime_theme.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
+import '../../core/widgets/omnime_offline_banner.dart';
 import '../../core/widgets/omnime_refresh_pill.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../detail/anime_detail_screen.dart';
 import '../detail/providers/anime_detail_provider.dart';
+import '../downloads/models/download_item.dart';
+import '../downloads/providers/downloads_providers.dart';
+import '../downloads/widgets/download_episode_sheet.dart';
 import '../home/providers/home_providers.dart';
 import '../profile/providers/profile_providers.dart';
 import '../settings/providers/settings_providers.dart';
@@ -155,8 +160,11 @@ class StreamPlayerScreen extends ConsumerStatefulWidget {
   ConsumerState<StreamPlayerScreen> createState() => _StreamPlayerScreenState();
 }
 
-class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
+class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
+    with RouteAware {
   static const double _refreshTriggerOffset = 68.0;
+  bool _isRouteCovered = false;
+  ModalRoute<void>? _subscribedRoute;
 
   late int _currentEpisodeNumber;
   late String _currentEpisodeId;
@@ -166,6 +174,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
   bool _showLockPrompt = false;
   bool _showLandscapeDrawer = false;
   bool _sortNewestFirst = false;
+  int? _selectedEpisodeRangeIndex;
 
   final ValueNotifier<double> _pullOffset = ValueNotifier<double>(0.0);
   final ScrollController _episodeStripController = ScrollController();
@@ -182,6 +191,9 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
   VideoPlayerController? _videoController;
   WebViewController? _webViewController;
   bool _usingWebEmbed = false;
+  bool _playingOfflineFile = false;
+  bool _didSuppressOfflineBanner = false;
+  StateController<int>? _offlineBannerCountNotifier;
   bool _isPlaying = true;
   bool _isBuffering = false;
   Duration _position = Duration.zero;
@@ -300,6 +312,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
         _restorePortraitOrientation();
       }
       unawaited(_initDeviceHardwareControls());
+      unawaited(_tryStartOfflinePlayback());
     });
 
     _scheduleControlsAutoHide();
@@ -307,7 +320,66 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null && route != _subscribedRoute) {
+      if (_subscribedRoute != null) {
+        omnimeRouteObserver.unsubscribe(this);
+      }
+      _subscribedRoute = route;
+      omnimeRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    // Another route (e.g. /downloads from a notification tap, or /anime detail)
+    // was pushed above this player: immediately pause audio/video and disable
+    // native auto-PiP so leaving the app from that screen never enters PiP.
+    _isRouteCovered = true;
+    final vc = _videoController;
+    if (vc != null && vc.value.isPlaying) {
+      unawaited(vc.pause());
+    }
+    if (mounted && _isPlaying) {
+      setState(() => _isPlaying = false);
+    }
+    if (_isLandscape) {
+      _isLandscape = false;
+      _restorePortraitOrientation();
+    }
+    _lastNativePipSignature = null;
+    unawaited(
+      DeviceControlsService.setPipState(
+        enabled: false,
+        inAppFloating: false,
+      ),
+    );
+    unawaited(SystemNotificationService.cancelPipNotification());
+  }
+
+  @override
+  void didPopNext() {
+    _isRouteCovered = false;
+    _lastNativePipSignature = null;
+  }
+
+  @override
   void dispose() {
+    omnimeRouteObserver.unsubscribe(this);
+    _subscribedRoute = null;
+    if (_didSuppressOfflineBanner) {
+      _didSuppressOfflineBanner = false;
+      final notifier = _offlineBannerCountNotifier;
+      if (notifier != null) {
+        Future.microtask(() {
+          if (notifier.state > 0) {
+            notifier.state = notifier.state - 1;
+          }
+        });
+      }
+    }
     DeviceControlsService.inSystemPipMode.removeListener(_handleSystemPipChange);
     _pipActionSub?.cancel();
     _controlsHideTimer?.cancel();
@@ -322,6 +394,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
     _episodeStripController.dispose();
     _persistProgressToFirestore(force: true, fromDispose: true);
     _disposeVideoController();
+    _disposeWebViewController();
     _restorePortraitOrientation();
     if (_hasAdjustedBrightness) {
       unawaited(DeviceControlsService.setScreenBrightness(null));
@@ -347,6 +420,15 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
     }
   }
 
+  void _disposeWebViewController() {
+    final old = _webViewController;
+    _webViewController = null;
+    _usingWebEmbed = false;
+    if (old != null) {
+      unawaited(old.loadRequest(Uri.parse('about:blank')));
+    }
+  }
+
   AnimeDetail _resolvedDetail() {
     final asyncDetail = ref.read(animeDetailProvider(_detailArgs)).valueOrNull;
     if (asyncDetail != null) return asyncDetail;
@@ -355,6 +437,73 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
       return AnimeDetail.fromSeedItem(widget.args.seedItem!);
     }
     return AnimeDetail.seedFallback(widget.args.animeId);
+  }
+
+  String? _resolveOfflineMp4Path() {
+    if (kIsWeb) return null;
+    if (_currentEpisodeNumber == widget.args.episodeNumber) {
+      final argPath = widget.args.localFilePath?.trim();
+      if (argPath != null && argPath.toLowerCase().endsWith('.mp4')) {
+        return argPath;
+      }
+    }
+    final downloads = ref.read(downloadsProvider);
+    for (final dl in downloads) {
+      if (dl.animeId == widget.args.animeId &&
+          dl.episodeNumber == _currentEpisodeNumber &&
+          dl.status == DownloadStatus.completed) {
+        final p = dl.localFilePath?.trim();
+        if (p != null && p.toLowerCase().endsWith('.mp4')) {
+          return p;
+        }
+      }
+    }
+    return null;
+  }
+
+  DownloadItem? _currentOfflineDownloadItem() {
+    final downloads = ref.read(downloadsProvider);
+    for (final dl in downloads) {
+      if (dl.animeId == widget.args.animeId &&
+          dl.episodeNumber == _currentEpisodeNumber &&
+          dl.status == DownloadStatus.completed) {
+        final p = dl.localFilePath?.trim();
+        if (p != null && p.toLowerCase().endsWith('.mp4')) {
+          return dl;
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _tryStartOfflinePlayback() async {
+    if (_hasAdoptedController) return;
+    final path = _resolveOfflineMp4Path();
+    if (path == null) return;
+    final file = File(path);
+    if (!await file.exists()) return;
+    if (!mounted) return;
+    final offlineDl = _currentOfflineDownloadItem();
+    final dlQuality = offlineDl != null
+        ? (EpisodeStreamData.normalizeQualityLabel(offlineDl.qualityLabel) ??
+            offlineDl.qualityLabel)
+        : '';
+    _playingOfflineFile = true;
+    if (dlQuality.isNotEmpty) {
+      _selectedQuality = dlQuality;
+    }
+    _streamErrorMessage = null;
+    if (!_didSuppressOfflineBanner) {
+      _didSuppressOfflineBanner = true;
+      _offlineBannerCountNotifier ??=
+          ref.read(suppressOfflineBannerCountProvider.notifier);
+      _offlineBannerCountNotifier!.state =
+          _offlineBannerCountNotifier!.state + 1;
+    }
+    await _initializeNativeVideo(
+      file: file,
+      seekTo: _position,
+    );
   }
 
   String _formatSpeedLabel(double s) {
@@ -431,6 +580,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
       }
     }
 
+    final offlineMp4Path = _resolveOfflineMp4Path();
     final streamArgs = EpisodeStreamArgs(
       episodeId: _currentEpisodeId,
       animeTitle: detail.title,
@@ -438,29 +588,47 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen> {
     );
     final streamAsync = ref.watch(episodeStreamProvider(streamArgs));
 
-    streamAsync.whenOrNull(
-      data: (streamData) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            unawaited(_bindStreamData(streamData));
+    if (_playingOfflineFile) {
+      // Silently cache online stream metadata in the background when connected
+      // so the user can switch to higher online qualities without refreshing.
+      streamAsync.whenOrNull(
+        data: (streamData) {
+          if (!streamData.isDemoFallback && _activeStreamData != streamData) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _activeStreamData != streamData) {
+                setState(() => _activeStreamData = streamData);
+              }
+            });
           }
-        });
-      },
-      error: (_, _) {
-        if (_streamErrorMessage == null) {
+        },
+      );
+    } else if (offlineMp4Path == null) {
+      streamAsync.whenOrNull(
+        data: (streamData) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _streamErrorMessage == null) {
-              final offline = ref.read(isOfflineProvider);
-              setState(() {
-                _streamErrorMessage = offline
-                    ? 'Anda tidak terhubung ke internet. Periksa Wi-Fi atau data seluler lalu ketuk Muat Ulang.'
-                    : 'Koneksi stream terputus. Ketuk Muat Ulang untuk lanjut di ${formatPlayerClock(_position)}.';
-              });
+            if (mounted && !_playingOfflineFile) {
+              unawaited(_bindStreamData(streamData));
             }
           });
-        }
-      },
-    );
+        },
+        error: (_, _) {
+          if (_streamErrorMessage == null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  !_playingOfflineFile &&
+                  _streamErrorMessage == null) {
+                final offline = ref.read(isOfflineProvider);
+                setState(() {
+                  _streamErrorMessage = offline
+                      ? 'Anda tidak terhubung ke internet. Periksa Wi-Fi atau data seluler lalu ketuk Muat Ulang.'
+                      : 'Koneksi stream terputus. Ketuk Muat Ulang untuk lanjut di ${formatPlayerClock(_position)}.';
+                });
+              }
+            });
+          }
+        },
+      );
+    }
 
     final isSaved = ref.watch(isAnimeSavedProvider(detail.id));
     final prevEp = _findAdjacentEpisode(detail, delta: -1);

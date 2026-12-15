@@ -4,10 +4,12 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/services/system_notification_service.dart';
 import '../../core/theme/omnime_colors.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
 import '../../core/widgets/omnime_icons.dart';
+import '../../core/widgets/omnime_offline_banner.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../catalog/catalog_filter_screen.dart';
 import '../detail/anime_detail_screen.dart';
@@ -27,6 +29,49 @@ class DownloadsScreen extends ConsumerStatefulWidget {
 }
 
 class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
+  ({double totalGb, double availableGb, double usedGb})? _deviceStorage;
+  bool _didSuppressOfflineBanner = false;
+  StateController<int>? _offlineBannerCountNotifier;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDeviceStorage();
+    _offlineBannerCountNotifier =
+        ref.read(suppressOfflineBannerCountProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_didSuppressOfflineBanner) {
+        _didSuppressOfflineBanner = true;
+        final notifier = _offlineBannerCountNotifier;
+        if (notifier != null) {
+          notifier.state = notifier.state + 1;
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_didSuppressOfflineBanner) {
+      _didSuppressOfflineBanner = false;
+      final notifier = _offlineBannerCountNotifier;
+      if (notifier != null) {
+        Future.microtask(() {
+          if (notifier.state > 0) {
+            notifier.state = notifier.state - 1;
+          }
+        });
+      }
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadDeviceStorage() async {
+    final info = await SystemNotificationService.getDeviceStorageInfo();
+    if (mounted && info != null) {
+      setState(() => _deviceStorage = info);
+    }
+  }
   void _openAnimeDetail(DownloadItem item) {
     if (item.animeId.trim().isEmpty) return;
     HapticFeedback.lightImpact();
@@ -218,14 +263,23 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       (sum, item) => sum + item.downloadedMb,
     );
     final totalUsedMb = completedMb + queuedMb;
+    final omnimeGb = totalUsedMb / 1024.0;
+    final devTotalGb = _deviceStorage?.totalGb ?? 0.0;
+    final devAvailGb = _deviceStorage?.availableGb ?? 0.0;
+    final devUsedGb = _deviceStorage?.usedGb ?? 0.0;
+    final hasDeviceStorage = devTotalGb > 0;
+    final otherUsedGb =
+        hasDeviceStorage ? (devUsedGb - omnimeGb).clamp(0.0, devTotalGb) : 0.0;
 
-    final completedFraction =
-        (completedMb / DownloadsNotifier.storageQuotaMb).clamp(0.0, 1.0);
-    final queuedFraction =
-        (queuedMb / DownloadsNotifier.storageQuotaMb).clamp(0.0, 1.0 - completedFraction);
+    final omnimeFraction = hasDeviceStorage
+        ? (omnimeGb / devTotalGb).clamp(0.0, 1.0)
+        : (totalUsedMb / DownloadsNotifier.storageQuotaMb).clamp(0.0, 1.0);
+    final otherFraction = hasDeviceStorage
+        ? (otherUsedGb / devTotalGb).clamp(0.0, 1.0 - omnimeFraction)
+        : 0.0;
 
     final networkMetaLabel = primaryActive != null
-        ? (wifiOnly ? 'Wi-Fi Aktif · 4.8 MB/s' : 'Aktif · 4.8 MB/s')
+        ? (wifiOnly ? 'Wi-Fi aktif' : 'Mengunduh aktif')
         : (wifiOnly ? 'Hanya Wi-Fi' : 'Wi-Fi & Seluler');
 
     return Scaffold(
@@ -246,141 +300,154 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
-                    // Offline storage summary card
+                    // Apple-inspired Omnime Obsidian Storage Card
                     Container(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
                       decoration: BoxDecoration(
-                        color: OmnimeColors.surfaceCard,
-                        borderRadius: BorderRadius.circular(20),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xFF141A2A),
+                            Color(0xFF0C101B),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(22),
                         border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.08),
+                          color: Colors.white.withValues(alpha: 0.09),
                         ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // Top row: Title on left, "X GB dari Y GB terpakai" on right
                           Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'PENYIMPANAN OFFLINE',
-                                      style: TextStyle(
-                                        color: OmnimeColors.textMuted,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${formatDownloadSizeMb(totalUsedMb)} terpakai',
-                                      style: const TextStyle(
-                                        color: OmnimeColors.textPrimary,
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.3,
-                                        height: 25 / 20,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'dari 6.0 GB · ${completedItems.length} episode siap · ${queueItems.length} antrean',
-                                      style: const TextStyle(
-                                        color: OmnimeColors.textMuted,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                    ),
-                                  ],
+                              const Text(
+                                'Penyimpanan HP',
+                                style: TextStyle(
+                                  color: OmnimeColors.textPrimary,
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.2,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              GestureDetector(
-                                onTap: allItems.isEmpty
-                                    ? null
-                                    : () => _confirmClearAll(allItems.length),
-                                child: Container(
-                                  height: 32,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF1A1F2D),
-                                    borderRadius: BorderRadius.circular(9999),
-                                    border: Border.all(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.094),
-                                    ),
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      'Hapus Semua',
-                                      style: TextStyle(
-                                        color: allItems.isEmpty
-                                            ? OmnimeColors.textSubtle
-                                            : OmnimeColors.dangerText,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  hasDeviceStorage
+                                      ? '${devUsedGb.toStringAsFixed(1)} GB dari ${devTotalGb.toStringAsFixed(0)} GB terpakai'
+                                      : '${formatDownloadSizeMb(totalUsedMb)} terpakai',
+                                  textAlign: TextAlign.right,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: OmnimeColors.textMuted,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    fontFeatures: <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
                                   ),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
 
-                          // Dual-Segment Storage Bar (Offline Blue + Queue Accent Blue)
+                          // Tall Apple-inspired segmented storage bar with free space inside
                           LayoutBuilder(
                             builder: (context, constraints) {
                               final fullWidth = constraints.maxWidth;
-                              final offlineW = completedFraction > 0
-                                  ? (fullWidth * completedFraction)
-                                      .clamp(22.0, fullWidth)
+                              final queueFraction = hasDeviceStorage
+                                  ? ((queuedMb / 1024.0) / devTotalGb)
+                                      .clamp(0.0, 1.0)
                                   : 0.0;
-                              final queueW = queuedFraction > 0
-                                  ? (fullWidth * queuedFraction)
-                                      .clamp(14.0, fullWidth - offlineW)
+                              final offlineFraction = hasDeviceStorage
+                                  ? ((completedMb / 1024.0) / devTotalGb)
+                                      .clamp(0.0, 1.0)
+                                  : omnimeFraction;
+                              final omnimeW = completedMb > 0.1
+                                  ? (fullWidth * offlineFraction)
+                                      .clamp(12.0, fullWidth * 0.6)
+                                  : 0.0;
+                              final queueW = queuedMb > 0.1
+                                  ? (fullWidth * queueFraction)
+                                      .clamp(8.0, (fullWidth - omnimeW).clamp(0.0, fullWidth))
+                                  : 0.0;
+                              final maxOtherW =
+                                  (fullWidth - omnimeW - queueW - 56.0)
+                                      .clamp(0.0, fullWidth);
+                              final otherW = otherFraction > 0
+                                  ? (fullWidth * otherFraction)
+                                      .clamp(0.0, maxOtherW)
                                   : 0.0;
 
                               return Container(
-                                height: 8,
+                                height: 22,
                                 width: double.infinity,
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF1C202E),
-                                  borderRadius: BorderRadius.circular(9999),
+                                  color: const Color(0xFF1A2032),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.06),
+                                  ),
                                 ),
                                 clipBehavior: Clip.antiAlias,
-                                child: Row(
+                                child: Stack(
+                                  alignment: Alignment.centerRight,
                                   children: [
-                                    if (offlineW > 0)
-                                      AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 300),
-                                        width: offlineW,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          color: OmnimeColors.primaryBlue,
-                                          borderRadius:
-                                              BorderRadius.circular(9999),
-                                        ),
-                                      ),
-                                    if (offlineW > 0 && queueW > 0)
-                                      const SizedBox(width: 2),
-                                    if (queueW > 0)
-                                      AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 300),
-                                        width: queueW,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          color: OmnimeColors.accentBlue,
-                                          borderRadius:
-                                              BorderRadius.circular(9999),
+                                    Row(
+                                      children: [
+                                        if (omnimeW > 0)
+                                          AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 300,
+                                            ),
+                                            width: omnimeW,
+                                            height: 22,
+                                            color: OmnimeColors.primaryBlue,
+                                          ),
+                                        if (omnimeW > 0 && queueW > 0)
+                                          const SizedBox(width: 1.5),
+                                        if (queueW > 0)
+                                          AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 300,
+                                            ),
+                                            width: queueW,
+                                            height: 22,
+                                            color: const Color(0xFF38BDF8),
+                                          ),
+                                        if ((omnimeW > 0 || queueW > 0) &&
+                                            otherW > 0)
+                                          const SizedBox(width: 1.5),
+                                        if (otherW > 0)
+                                          AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 300,
+                                            ),
+                                            width: otherW,
+                                            height: 22,
+                                            color: const Color(0xFF475569),
+                                          ),
+                                      ],
+                                    ),
+                                    if (hasDeviceStorage)
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: Text(
+                                          '${devAvailGb.toStringAsFixed(1)} GB',
+                                          style: const TextStyle(
+                                            color: Color(0xFFD8E0F0),
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            fontFeatures: <FontFeature>[
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                   ],
@@ -388,40 +455,156 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                               );
                             },
                           ),
+                          const SizedBox(height: 12),
+
+                          // Compact dot legend row
+                          Wrap(
+                            spacing: 14,
+                            runSpacing: 6,
+                            children: [
+                              _StorageLegendDot(
+                                color: OmnimeColors.primaryBlue,
+                                label:
+                                    'Omnime ${formatDownloadSizeMb(totalUsedMb)}',
+                              ),
+                              if (queuedMb > 0.1)
+                                _StorageLegendDot(
+                                  color: const Color(0xFF38BDF8),
+                                  label:
+                                      'Antrean ${formatDownloadSizeMb(queuedMb)}',
+                                ),
+                              if (hasDeviceStorage)
+                                _StorageLegendDot(
+                                  color: const Color(0xFF475569),
+                                  label:
+                                      'Sistem & Lainnya ${otherUsedGb.toStringAsFixed(1)} GB',
+                                ),
+                              if (hasDeviceStorage)
+                                _StorageLegendDot(
+                                  color: const Color(0xFF283147),
+                                  label:
+                                      'Kosong ${devAvailGb.toStringAsFixed(1)} GB',
+                                ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 14),
+                          Container(
+                            height: 1,
+                            color: Colors.white.withValues(alpha: 0.06),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Storage location row + clear action
+                          Row(
+                            children: [
+                              const Icon(
+                                LucideIcons.folder_open,
+                                size: 15,
+                                color: OmnimeColors.accentBlue,
+                              ),
+                              const SizedBox(width: 9),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Lokasi penyimpanan',
+                                      style: TextStyle(
+                                        color: OmnimeColors.textSecondary,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    SizedBox(height: 1),
+                                    Text(
+                                      'Galeri HP · Folder Omnime',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: OmnimeColors.textMuted,
+                                        fontSize: 10.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (allItems.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                GestureDetector(
+                                  onTap: () => _confirmClearAll(allItems.length),
+                                  child: Container(
+                                    height: 30,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x1AE5384E),
+                                      borderRadius: BorderRadius.circular(9999),
+                                      border: Border.all(
+                                        color: const Color(0x44E5384E),
+                                      ),
+                                    ),
+                                    child: const Center(
+                                      child: Text(
+                                        'Bersihkan',
+                                        style: TextStyle(
+                                          color: OmnimeColors.dangerText,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ],
                       ),
                     ),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 22),
 
                     if (allItems.isEmpty)
                       _DownloadsEmptyCard(onBrowseCatalog: _openCatalog)
                     else ...[
-                      // 2. Section / Antrean Berjalan
+                      // 2. Section / Sedang Diunduh
                       if (queueItems.isNotEmpty) ...[
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              'ANTREAN BERJALAN (${queueItems.length})',
+                              'Sedang Diunduh (${queueItems.length})',
                               style: const TextStyle(
-                                color: OmnimeColors.textMuted,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.4,
+                                color: OmnimeColors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
                               ),
                             ),
-                            Text(
-                              networkMetaLabel,
-                              style: const TextStyle(
-                                color: OmnimeColors.accentBlue,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: OmnimeColors.primaryBlue
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(9999),
+                              ),
+                              child: Text(
+                                networkMetaLabel,
+                                style: const TextStyle(
+                                  color: OmnimeColors.accentBlue,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
                         for (int i = 0; i < queueItems.length; i++) ...[
                           _DownloadQueueCard(
                             item: queueItems[i],
@@ -450,34 +633,34 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                           if (i < queueItems.length - 1)
                             const SizedBox(height: 10),
                         ],
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 22),
                       ],
 
-                      // 3. Section / Siap Tonton Offline
+                      // 3. Section / Tersimpan Offline
                       if (completedItems.isNotEmpty) ...[
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              'SIAP TONTON OFFLINE (${completedItems.length})',
+                              'Tersimpan Offline (${completedItems.length})',
                               style: const TextStyle(
-                                color: OmnimeColors.textMuted,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.4,
+                                color: OmnimeColors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
                               ),
                             ),
                             const Text(
-                              'Bebas kuota saat diputar',
+                              'Bebas kuota',
                               style: TextStyle(
                                 color: OmnimeColors.successEmerald,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
                         Container(
                           decoration: BoxDecoration(
                             color: OmnimeColors.surfaceCard,
@@ -649,8 +832,12 @@ class _DownloadQueueCard extends StatelessWidget {
         ? '${item.qualityLabel} · ${item.progressPercent}% · ${item.downloadedMb.round()} / ${item.totalMb.round()} MB'
         : '${item.qualityLabel} · Dijeda di ${item.progressPercent}% · ${item.downloadedMb.round()} / ${item.totalMb.round()} MB';
     final statusLine = isDownloading
-        ? 'Mengunduh · ~${item.estimatedSecondsRemaining} detik lagi'
-        : 'Ketuk lanjut untuk melanjutkan unduhan';
+        ? (item.downloadedMb > 0.05
+            ? 'Mengunduh · ${item.downloadedMb.toStringAsFixed(1)} MB'
+            : 'Menyiapkan tautan MP4...')
+        : (item.errorMessage?.isNotEmpty == true
+            ? item.errorMessage!
+            : 'Ketuk lanjut untuk melanjutkan unduhan');
 
     return GestureDetector(
       onTap: onTap,
@@ -709,15 +896,19 @@ class _DownloadQueueCard extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         statusLine,
-                        maxLines: 1,
+                        maxLines: item.errorMessage?.isNotEmpty == true ? 3 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: isDownloading
                               ? OmnimeColors.accentBlue
-                              : OmnimeColors.textMuted,
+                              : (item.errorMessage?.isNotEmpty == true
+                                  ? OmnimeColors.dangerText
+                                  : OmnimeColors.textMuted),
                           fontSize: 11.5,
-                          fontWeight:
-                              isDownloading ? FontWeight.w500 : FontWeight.w400,
+                          fontWeight: isDownloading ||
+                                  item.errorMessage?.isNotEmpty == true
+                              ? FontWeight.w500
+                              : FontWeight.w400,
                         ),
                       ),
                     ],
@@ -1012,6 +1203,42 @@ class _DownloadsEmptyCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _StorageLegendDot extends StatelessWidget {
+  const _StorageLegendDot({
+    required this.color,
+    required this.label,
+  });
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: const TextStyle(
+            color: OmnimeColors.textMuted,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -443,7 +443,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
       }
 
       await nextController.initialize().timeout(const Duration(seconds: 12));
-      if (!mounted || swapToken != _pendingSwapToken) {
+      if (!mounted || _handedOffToPip || swapToken != _pendingSwapToken) {
         try {
           await nextController.dispose();
         } catch (_) {}
@@ -473,7 +473,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
         await nextController.play();
       }
 
-      if (!mounted || swapToken != _pendingSwapToken) {
+      if (!mounted || _handedOffToPip || swapToken != _pendingSwapToken) {
         try {
           await nextController.dispose();
         } catch (_) {}
@@ -676,12 +676,46 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
   Future<void> _switchQuality(StreamQualityOption option) async {
     if (option.label == _selectedQuality && _streamErrorMessage == null) return;
     final fromQ = _selectedQuality;
+    final prevServerId = _selectedServerId;
+    final prevLoadedKey = _loadedStreamKey;
+    final prevOffline = _playingOfflineFile;
     HapticFeedback.selectionClick();
     _failedMirrorIds.clear();
     _bufferStallTimer?.cancel();
     _bufferStallTimer = null;
+
+    // If the user taps the quality already saved offline, play directly from
+    // local storage at the current timestamp with zero internet data.
+    final offlineDl = _currentOfflineDownloadItem();
+    final offlineQuality = offlineDl != null
+        ? (EpisodeStreamData.normalizeQualityLabel(offlineDl.qualityLabel) ??
+            offlineDl.qualityLabel)
+        : null;
+    if (offlineDl != null &&
+        offlineQuality != null &&
+        offlineQuality.toLowerCase() == option.label.toLowerCase()) {
+      final path = offlineDl.localFilePath?.trim();
+      if (path != null && path.isNotEmpty) {
+        final file = File(path);
+        if (await file.exists()) {
+          final resumePos = _position;
+          _mutate(() {
+            _hasManualQualitySelection = true;
+            _playingOfflineFile = true;
+            _isSwitchingResolution = false;
+            _selectedQuality = option.label;
+            _streamErrorMessage = null;
+            _resolutionToastMessage = 'Memutar offline · ${option.label}';
+          });
+          await _initializeNativeVideo(file: file, seekTo: resumePos);
+          return;
+        }
+      }
+    }
+
     _mutate(() {
       _hasManualQualitySelection = true;
+      _playingOfflineFile = false;
       _isSwitchingResolution = true;
       _switchFromQuality = fromQ;
       _switchTargetQuality = option;
@@ -707,7 +741,10 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
     if (!switchedOk) {
       _mutate(() {
         _isSwitchingResolution = false;
+        _playingOfflineFile = prevOffline;
         _selectedQuality = fromQ;
+        _selectedServerId = prevServerId;
+        _loadedStreamKey = prevLoadedKey;
       });
       showOmnimeToast(
         context,
@@ -770,6 +807,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
     _bufferStallTimer = null;
     _failedMirrorIds.clear();
     _disposeVideoController();
+    _disposeWebViewController();
 
     _mutate(() {
       _currentEpisodeNumber = ep.episodeNumber > 0 ? ep.episodeNumber : 1;

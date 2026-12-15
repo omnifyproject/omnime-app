@@ -19,7 +19,7 @@ import '../../core/widgets/omnime_refresh_pill.dart';
 import '../../core/widgets/omnime_shimmer.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../catalog/catalog_filter_screen.dart';
-import '../downloads/providers/downloads_providers.dart';
+import '../downloads/widgets/download_episode_sheet.dart';
 import '../home/providers/home_providers.dart';
 import '../player/models/stream_models.dart';
 import '../player/stream_player_screen.dart';
@@ -233,112 +233,23 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
 
   void _openDownloadSheet(AnimeDetail detail) {
     HapticFeedback.lightImpact();
-    final targetEp = detail.latestEpisodeNumber;
-    showOmnimeGlassSheet<void>(
+    final episodesList = detail.episodes.isNotEmpty
+        ? (List<AnimeEpisode>.from(detail.episodes)
+          ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber)))
+        : <AnimeEpisode>[
+            AnimeEpisode(
+              episodeNumber: detail.latestEpisodeNumber,
+              episodeId: '${detail.id}-ep-${detail.latestEpisodeNumber}',
+              title: 'Episode ${detail.latestEpisodeNumber}',
+            ),
+          ];
+    showDownloadEpisodeSheet(
       context: context,
-      builder: (sheetContext) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const OmnimeGlassSheetGrabber(),
-              const SizedBox(height: 12),
-              OmnimeGlassSheetHeader(
-                title: 'Unduh Episode',
-                subtitle: '${detail.title} · Episode $targetEp · Sub Indo',
-                onClose: () => Navigator.of(sheetContext).pop(),
-              ),
-              const SizedBox(height: 14),
-              for (final quality in const [
-                ('1080p Full HD', 'Kualitas tertinggi · ~320 MB', true, 320.0),
-                ('720p HD', 'Seimbang & hemat ruang · ~180 MB', false, 180.0),
-                ('480p SD', 'Ringan untuk kuota · ~95 MB', false, 95.0),
-              ]) ...[
-                InkWell(
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    final queued =
-                        ref.read(downloadsProvider.notifier).enqueue(
-                              animeId: detail.id,
-                              animeTitle: detail.title,
-                              episodeNumber: targetEp,
-                              qualityLabel: quality.$1,
-                              totalMb: quality.$4,
-                              posterUrl: detail.posterUrl ?? detail.bannerUrl,
-                              assetPoster: detail.assetPoster,
-                            );
-                    showOmnimeToast(
-                      context,
-                      message: queued
-                          ? 'Ditambahkan ke Daftar Unduhan'
-                          : 'Episode sudah tersedia offline',
-                      subtitle:
-                          '${detail.title} · Ep $targetEp (${quality.$1})',
-                      icon: queued
-                          ? LucideIcons.download
-                          : LucideIcons.circle_check,
-                      tone: OmnimeToastTone.success,
-                    );
-                  },
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: quality.$3
-                          ? OmnimeColors.primaryBlue.withValues(alpha: 0.16)
-                          : Colors.white.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: quality.$3
-                            ? OmnimeColors.primaryBlue.withValues(alpha: 0.5)
-                            : Colors.white.withValues(alpha: 0.09),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                quality.$1,
-                                style: const TextStyle(
-                                  color: OmnimeColors.textPrimary,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                quality.$2,
-                                style: const TextStyle(
-                                  color: OmnimeColors.textMuted,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(
-                          LucideIcons.download,
-                          size: 16,
-                          color: OmnimeColors.accentBlue,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
-            ],
-          ),
-        );
-      },
+      ref: ref,
+      detail: detail,
+      episodes: episodesList,
+      initialEpisode: episodesList.first,
+      allowEpisodeSwitch: true,
     );
   }
 

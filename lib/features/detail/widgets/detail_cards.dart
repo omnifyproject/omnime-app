@@ -23,11 +23,26 @@ class _CinemaDetailHero extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        OmnimeArtwork(
-          imageUrl: detail.bannerUrl ?? detail.posterUrl,
-          assetPath: detail.assetBanner ?? detail.assetPoster,
-          fit: BoxFit.cover,
-          alignment: Alignment.topCenter,
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 320),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            fit: StackFit.expand,
+            children: [
+              ...previousChildren,
+              ?currentChild,
+            ],
+          ),
+          child: OmnimeArtwork(
+            key: ValueKey<String>(
+              detail.bannerUrl ?? detail.posterUrl ?? detail.assetBanner ?? '',
+            ),
+            imageUrl: detail.bannerUrl ?? detail.posterUrl,
+            assetPath: detail.assetBanner ?? detail.assetPoster,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+          ),
         ),
         Positioned(
           top: 0,
@@ -96,10 +111,25 @@ class _CinemaDetailHero extends StatelessWidget {
                   ],
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: OmnimeArtwork(
-                  imageUrl: detail.posterUrl ?? detail.bannerUrl,
-                  assetPath: detail.assetPoster ?? detail.assetBanner,
-                  fit: BoxFit.cover,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ...previousChildren,
+                      ?currentChild,
+                    ],
+                  ),
+                  child: OmnimeArtwork(
+                    key: ValueKey<String>(
+                      detail.posterUrl ?? detail.bannerUrl ?? detail.assetPoster ?? '',
+                    ),
+                    imageUrl: detail.posterUrl ?? detail.bannerUrl,
+                    assetPath: detail.assetPoster ?? detail.assetBanner,
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
               const SizedBox(width: 14),

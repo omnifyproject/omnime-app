@@ -1,6 +1,7 @@
 package com.omnifylabs.anime.app
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -42,9 +43,12 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.Proxy
 import java.net.URL
 import java.security.SecureRandom
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
@@ -86,9 +90,13 @@ class MainActivity : FlutterActivity() {
 
         // Process-unique 192-bit nonce preventing third-party apps from forging
         // internal navigation or PiP control Intents to exported MainActivity.
-        private val internalIntentToken: String = ByteArray(24)
+        internal val internalIntentToken: String = ByteArray(24)
             .also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }
+
+        private val safeNotificationRouteRegex = Regex(
+            "^/(downloads|schedule|notifications|home|anime/[A-Za-z0-9._~%-]+|watch/[A-Za-z0-9._~%-]+)$"
+        )
 
         private const val REQ_CODE_POST_NOTIFICATIONS = 9042
         private const val OMNIME_BLUE = 0xFF0057FF.toInt()
@@ -100,10 +108,13 @@ class MainActivity : FlutterActivity() {
     private var securityChannel: MethodChannel? = null
     private var networkSecurityGuard: NetworkSecurityGuard? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingOpenRoute: String? = null
     private var receiverRegistered = false
     private val posterCache = object : LruCache<String, Bitmap>(24) {}
     private val failedPosterAtMs = object : LruCache<String, Long>(48) {}
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val notifExecutor = Executors.newFixedThreadPool(3)
+    private val pipNotifGeneration = AtomicInteger(0)
     private var awaitingPipExitOutcome = false
     private var pipExitFallbackRunnable: Runnable? = null
 
@@ -159,6 +170,40 @@ class MainActivity : FlutterActivity() {
         runOnUiThread {
             deviceControlsChannel?.invokeMethod("onPipNotificationAction", action)
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureLaunchRoute(intent)
+    }
+
+    private fun captureLaunchRoute(intent: Intent?): String? {
+        if (intent == null) return null
+        var route = intent.getStringExtra(EXTRA_ROUTE)?.trim()
+        if (route.isNullOrEmpty()) {
+            // Fallback for FCM background notification taps carrying data["route"] or data["anime_id"].
+            route = intent.getStringExtra("route")?.trim()
+        }
+        if (route.isNullOrEmpty()) {
+            val animeId = intent.getStringExtra("anime_id")?.trim()
+            if (!animeId.isNullOrEmpty()) {
+                route = "/anime/${Uri.encode(animeId)}"
+            }
+        }
+        if (route.isNullOrEmpty()) return null
+        val token = intent.getStringExtra(EXTRA_INTERNAL_TOKEN)
+        val isTrusted = !token.isNullOrEmpty() && token == internalIntentToken
+        // Allow strictly validated in-app routes even when Android recreates the
+        // process (regenerating internalIntentToken) after tapping a schedule,
+        // FCM release, or download notification.
+        if (!isTrusted && !safeNotificationRouteRegex.matches(route)) {
+            return null
+        }
+        intent.removeExtra(EXTRA_ROUTE)
+        intent.removeExtra("route")
+        intent.removeExtra("anime_id")
+        pendingOpenRoute = route
+        return route
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -248,6 +293,85 @@ class MainActivity : FlutterActivity() {
                 "hasPermission" -> {
                     result.success(hasNotificationPermission())
                 }
+                "getDeviceStorage" -> {
+                    try {
+                        val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+                        val total = stat.totalBytes
+                        val avail = stat.availableBytes
+                        val used = (total - avail).coerceAtLeast(0L)
+                        result.success(
+                            mapOf(
+                                "totalBytes" to total,
+                                "availableBytes" to avail,
+                                "usedBytes" to used
+                            )
+                        )
+                    } catch (_: Throwable) {
+                        result.success(null)
+                    }
+                }
+                "getOfflineDownloadsDir" -> {
+                    try {
+                        @Suppress("DEPRECATION")
+                        val mediaDir = externalMediaDirs?.firstOrNull { it != null }
+                        val target = if (mediaDir != null) {
+                            java.io.File(mediaDir, "Omnime")
+                        } else {
+                            java.io.File(
+                                getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES) ?: filesDir,
+                                "Omnime"
+                            )
+                        }
+                        if (!target.exists()) {
+                            target.mkdirs()
+                        }
+                        result.success(target.absolutePath)
+                    } catch (_: Throwable) {
+                        result.success(null)
+                    }
+                }
+                "scanMediaFile" -> {
+                    try {
+                        val path = call.argument<String>("path")
+                        if (!path.isNullOrBlank()) {
+                            android.media.MediaScannerConnection.scanFile(
+                                applicationContext,
+                                arrayOf(path),
+                                arrayOf("video/mp4"),
+                                null
+                            )
+                        }
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "consumePendingRoute" -> {
+                    val route = pendingOpenRoute
+                    pendingOpenRoute = null
+                    result.success(route)
+                }
+                "remuxHlsToMp4" -> {
+                    val videoInitPath = call.argument<String>("videoInitPath")
+                    val videoSegmentPaths = call.argument<List<String>>("videoSegmentPaths") ?: emptyList()
+                    val audioInitPath = call.argument<String>("audioInitPath")
+                    val audioSegmentPaths = call.argument<List<String>>("audioSegmentPaths") ?: emptyList()
+                    val outputPath = call.argument<String>("outputPath")
+                    if (videoSegmentPaths.isEmpty() || outputPath.isNullOrBlank()) {
+                        result.success(mapOf("ok" to false, "error" to "Daftar segmen video kosong"))
+                    } else {
+                        notifExecutor.execute {
+                            val res = remuxHlsSegmentsToMp4(
+                                videoInitPath = videoInitPath,
+                                videoSegmentPaths = videoSegmentPaths,
+                                audioInitPath = audioInitPath,
+                                audioSegmentPaths = audioSegmentPaths,
+                                outputPath = outputPath
+                            )
+                            runOnUiThread { result.success(res) }
+                        }
+                    }
+                }
                 "requestPermission" -> {
                     if (hasNotificationPermission()) {
                         result.success(true)
@@ -292,6 +416,7 @@ class MainActivity : FlutterActivity() {
                     val downloadedMb = call.argument<Int>("downloadedMb") ?: 0
                     val totalMb = call.argument<Int>("totalMb") ?: 0
                     val etaSeconds = call.argument<Int>("etaSeconds") ?: 0
+                    val speedLabel = call.argument<String>("speedLabel") ?: ""
                     val isPaused = call.argument<Boolean>("isPaused") ?: false
                     val posterUrl = call.argument<String>("posterUrl")
                     postDownloadProgressAsync(
@@ -304,6 +429,7 @@ class MainActivity : FlutterActivity() {
                         downloadedMb = downloadedMb,
                         totalMb = totalMb,
                         etaSeconds = etaSeconds,
+                        speedLabel = speedLabel,
                         isPaused = isPaused,
                         posterUrl = posterUrl,
                         result = result
@@ -326,8 +452,20 @@ class MainActivity : FlutterActivity() {
                     postPipNotificationAsync(result)
                 }
                 "cancelPipNotification" -> {
+                    pipNotifGeneration.incrementAndGet()
                     cancelNotificationById(PIP_NOTIF_ID)
                     result.success(true)
+                }
+                "scheduleNotification" -> {
+                    val id = call.argument<Int>("id") ?: 4001
+                    val triggerAtMs = call.argument<Number>("triggerAtMs")?.toLong() ?: 0L
+                    val title = call.argument<String>("title") ?: ""
+                    val body = call.argument<String>("body") ?: ""
+                    val subText = call.argument<String>("subText")
+                    val route = call.argument<String>("route")
+                    result.success(
+                        scheduleReminderNotification(id, triggerAtMs, title, body, subText, route)
+                    )
                 }
                 "cancelAll" -> {
                     val manager =
@@ -340,25 +478,408 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun remuxHlsSegmentsToMp4(
+        videoInitPath: String?,
+        videoSegmentPaths: List<String>,
+        audioInitPath: String?,
+        audioSegmentPaths: List<String>,
+        outputPath: String
+    ): Map<String, Any> {
+        var muxer: android.media.MediaMuxer? = null
+        var muxerStarted = false
+        val outFile = java.io.File(outputPath)
+        val workDir = outFile.parentFile ?: cacheDir
+        val mergedVideoFile = java.io.File(workDir, ".omnime_m3_v_${System.nanoTime()}.bin")
+        val mergedAudioFile = java.io.File(workDir, ".omnime_m3_a_${System.nanoTime()}.bin")
+
+        fun concatToFile(initPath: String?, segPaths: List<String>, dest: java.io.File): Boolean {
+            var isFmp4 = false
+            java.io.FileOutputStream(dest).use { out ->
+                if (!initPath.isNullOrBlank()) {
+                    val initFile = java.io.File(initPath)
+                    if (initFile.exists() && initFile.length() > 0) {
+                        val bytes = initFile.readBytes()
+                        if (bytes.size >= 8 &&
+                            bytes[4] == 'f'.code.toByte() &&
+                            bytes[5] == 't'.code.toByte() &&
+                            bytes[6] == 'y'.code.toByte() &&
+                            bytes[7] == 'p'.code.toByte()
+                        ) {
+                            isFmp4 = true
+                        }
+                        out.write(bytes)
+                    }
+                }
+                val buf = ByteArray(64 * 1024)
+                for (segPath in segPaths) {
+                    val segFile = java.io.File(segPath)
+                    if (!segFile.exists()) continue
+                    java.io.FileInputStream(segFile).use { input ->
+                        var firstChunk = true
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            if (firstChunk && !isFmp4) {
+                                firstChunk = false
+                                var start = 0
+                                if (n >= 8 &&
+                                    buf[4] == 'f'.code.toByte() &&
+                                    buf[5] == 't'.code.toByte() &&
+                                    buf[6] == 'y'.code.toByte() &&
+                                    buf[7] == 'p'.code.toByte()
+                                ) {
+                                    isFmp4 = true
+                                } else if (n >= 189 && buf[0] != 0x47.toByte()) {
+                                    val limit = minOf(n - 189, 4096)
+                                    for (k in 1..limit) {
+                                        if (buf[k] == 0x47.toByte() && buf[k + 188] == 0x47.toByte()) {
+                                            start = k
+                                            break
+                                        }
+                                    }
+                                }
+                                out.write(buf, start, n - start)
+                            } else {
+                                out.write(buf, 0, n)
+                            }
+                        }
+                    }
+                }
+            }
+            return isFmp4
+        }
+
+        fun toAndroidMediaFormat(f: androidx.media3.common.Format): android.media.MediaFormat? {
+            val mime = f.sampleMimeType ?: return null
+            val mf = when {
+                mime.startsWith("video/") -> {
+                    val w = if (f.width > 0) f.width else 1280
+                    val h = if (f.height > 0) f.height else 720
+                    android.media.MediaFormat.createVideoFormat(mime, w, h)
+                }
+                mime.startsWith("audio/") -> {
+                    val sr = if (f.sampleRate > 0) f.sampleRate else 44100
+                    val ch = if (f.channelCount > 0) f.channelCount else 2
+                    android.media.MediaFormat.createAudioFormat(mime, sr, ch)
+                }
+                else -> return null
+            }
+            for (idx in f.initializationData.indices) {
+                val csd = f.initializationData[idx]
+                if (csd.isNotEmpty()) {
+                    mf.setByteBuffer("csd-$idx", java.nio.ByteBuffer.wrap(csd))
+                }
+            }
+            return mf
+        }
+
+        fun createExtractor(isFmp4: Boolean): androidx.media3.extractor.Extractor {
+            return if (isFmp4) {
+                androidx.media3.extractor.mp4.FragmentedMp4Extractor(
+                    androidx.media3.extractor.text.SubtitleParser.Factory.UNSUPPORTED,
+                    androidx.media3.extractor.mp4.FragmentedMp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+                )
+            } else {
+                androidx.media3.extractor.ts.TsExtractor(
+                    androidx.media3.extractor.text.SubtitleParser.Factory.UNSUPPORTED
+                )
+            }
+        }
+
+        fun probeMedia3Formats(
+            file: java.io.File,
+            isFmp4: Boolean,
+            wantVideo: Boolean,
+            wantAudio: Boolean
+        ): Pair<android.media.MediaFormat?, android.media.MediaFormat?> {
+            var videoFmt: android.media.MediaFormat? = null
+            var audioFmt: android.media.MediaFormat? = null
+            val extractor = createExtractor(isFmp4)
+            val dataSource = androidx.media3.datasource.FileDataSource()
+            try {
+                val dataSpec = androidx.media3.datasource.DataSpec(android.net.Uri.fromFile(file))
+                val length = dataSource.open(dataSpec)
+                val input = androidx.media3.extractor.DefaultExtractorInput(dataSource, 0, length)
+                extractor.init(object : androidx.media3.extractor.ExtractorOutput {
+                    override fun track(id: Int, type: Int): androidx.media3.extractor.TrackOutput {
+                        return object : androidx.media3.extractor.TrackOutput {
+                            override fun format(format: androidx.media3.common.Format) {
+                                val mime = format.sampleMimeType ?: return
+                                if (wantVideo && mime.startsWith("video/") && videoFmt == null) {
+                                    videoFmt = toAndroidMediaFormat(format)
+                                } else if (wantAudio && mime.startsWith("audio/") && audioFmt == null) {
+                                    audioFmt = toAndroidMediaFormat(format)
+                                }
+                            }
+                            override fun sampleData(
+                                input: androidx.media3.common.DataReader,
+                                length: Int,
+                                allowEndOfInput: Boolean,
+                                sampleDataPart: Int
+                            ): Int {
+                                val skip = ByteArray(minOf(length, 8192))
+                                return input.read(skip, 0, skip.size)
+                            }
+                            override fun sampleData(
+                                data: androidx.media3.common.util.ParsableByteArray,
+                                length: Int,
+                                sampleDataPart: Int
+                            ) {
+                                data.skipBytes(length)
+                            }
+                            override fun sampleMetadata(
+                                timeUs: Long,
+                                flags: Int,
+                                size: Int,
+                                offset: Int,
+                                cryptoData: androidx.media3.extractor.TrackOutput.CryptoData?
+                            ) {}
+                        }
+                    }
+                    override fun endTracks() {}
+                    override fun seekMap(seekMap: androidx.media3.extractor.SeekMap) {}
+                })
+                val posHolder = androidx.media3.extractor.PositionHolder()
+                var reads = 0
+                while (reads < 200) {
+                    val hasNeeded = (!wantVideo || videoFmt != null) && (!wantAudio || audioFmt != null)
+                    if (hasNeeded) break
+                    val res = extractor.read(input, posHolder)
+                    reads++
+                    if (res == androidx.media3.extractor.Extractor.RESULT_END_OF_INPUT) break
+                    if (res == androidx.media3.extractor.Extractor.RESULT_SEEK) break
+                }
+            } finally {
+                try { extractor.release() } catch (_: Throwable) {}
+                try { dataSource.close() } catch (_: Throwable) {}
+            }
+            return videoFmt to audioFmt
+        }
+
+        fun pumpMedia3ToMuxer(
+            file: java.io.File,
+            isFmp4: Boolean,
+            videoDstTrack: Int?,
+            audioDstTrack: Int?,
+            mux: android.media.MediaMuxer
+        ): Int {
+            var written = 0
+            val extractor = createExtractor(isFmp4)
+            val dataSource = androidx.media3.datasource.FileDataSource()
+            try {
+                val dataSpec = androidx.media3.datasource.DataSpec(android.net.Uri.fromFile(file))
+                val length = dataSource.open(dataSpec)
+                var input = androidx.media3.extractor.DefaultExtractorInput(dataSource, 0, length)
+                val bufferInfo = android.media.MediaCodec.BufferInfo()
+
+                extractor.init(object : androidx.media3.extractor.ExtractorOutput {
+                    override fun track(id: Int, type: Int): androidx.media3.extractor.TrackOutput {
+                        return object : androidx.media3.extractor.TrackOutput {
+                            private var dstTrack: Int? = null
+                            private var lastPtsUs: Long = -1L
+                            private val sampleBuf = ByteArrayOutputStream(64 * 1024)
+
+                            override fun format(format: androidx.media3.common.Format) {
+                                val mime = format.sampleMimeType ?: return
+                                dstTrack = when {
+                                    mime.startsWith("video/") -> videoDstTrack
+                                    mime.startsWith("audio/") -> audioDstTrack
+                                    else -> null
+                                }
+                            }
+
+                            override fun sampleData(
+                                dataReader: androidx.media3.common.DataReader,
+                                len: Int,
+                                allowEndOfInput: Boolean,
+                                sampleDataPart: Int
+                            ): Int {
+                                val chunk = ByteArray(minOf(len, 64 * 1024))
+                                val read = dataReader.read(chunk, 0, chunk.size)
+                                if (read > 0 && dstTrack != null) {
+                                    sampleBuf.write(chunk, 0, read)
+                                }
+                                return read
+                            }
+
+                            override fun sampleData(
+                                data: androidx.media3.common.util.ParsableByteArray,
+                                len: Int,
+                                sampleDataPart: Int
+                            ) {
+                                if (dstTrack != null && len > 0) {
+                                    val chunk = ByteArray(len)
+                                    data.readBytes(chunk, 0, len)
+                                    sampleBuf.write(chunk, 0, len)
+                                } else {
+                                    data.skipBytes(len)
+                                }
+                            }
+
+                            override fun sampleMetadata(
+                                timeUs: Long,
+                                flags: Int,
+                                size: Int,
+                                offset: Int,
+                                cryptoData: androidx.media3.extractor.TrackOutput.CryptoData?
+                            ) {
+                                val target = dstTrack
+                                val bytes = sampleBuf.toByteArray()
+                                sampleBuf.reset()
+                                if (target == null || size <= 0 || bytes.size < size) return
+
+                                val start = (bytes.size - size - offset).coerceIn(0, bytes.size - size)
+                                var pts = if (timeUs < 0L) 0L else timeUs
+                                if (pts <= lastPtsUs) {
+                                    pts = lastPtsUs + 1L
+                                }
+                                lastPtsUs = pts
+
+                                bufferInfo.offset = start
+                                bufferInfo.size = size
+                                bufferInfo.presentationTimeUs = pts
+                                bufferInfo.flags =
+                                    if ((flags and androidx.media3.common.C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                                        android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME
+                                    } else {
+                                        0
+                                    }
+                                mux.writeSampleData(target, java.nio.ByteBuffer.wrap(bytes), bufferInfo)
+                                written++
+                            }
+                        }
+                    }
+                    override fun endTracks() {}
+                    override fun seekMap(seekMap: androidx.media3.extractor.SeekMap) {}
+                })
+
+                val posHolder = androidx.media3.extractor.PositionHolder()
+                while (true) {
+                    val res = extractor.read(input, posHolder)
+                    if (res == androidx.media3.extractor.Extractor.RESULT_END_OF_INPUT) break
+                    if (res == androidx.media3.extractor.Extractor.RESULT_SEEK) {
+                        dataSource.close()
+                        val seekPos = posHolder.position
+                        val seekLen = dataSource.open(
+                            androidx.media3.datasource.DataSpec.Builder()
+                                .setUri(android.net.Uri.fromFile(file))
+                                .setPosition(seekPos)
+                                .build()
+                        )
+                        input = androidx.media3.extractor.DefaultExtractorInput(dataSource, seekPos, seekLen)
+                    }
+                }
+            } finally {
+                try { extractor.release() } catch (_: Throwable) {}
+                try { dataSource.close() } catch (_: Throwable) {}
+            }
+            return written
+        }
+
+        try {
+            if (outFile.exists()) outFile.delete()
+            val hasSeparateAudio = audioSegmentPaths.isNotEmpty()
+            val videoIsFmp4 = concatToFile(videoInitPath, videoSegmentPaths, mergedVideoFile)
+            val audioIsFmp4 = if (hasSeparateAudio) {
+                concatToFile(audioInitPath, audioSegmentPaths, mergedAudioFile)
+            } else {
+                false
+            }
+
+            val (videoFmt, muxedAudioFmt) = probeMedia3Formats(
+                file = mergedVideoFile,
+                isFmp4 = videoIsFmp4,
+                wantVideo = true,
+                wantAudio = !hasSeparateAudio
+            )
+            val separateAudioFmt = if (hasSeparateAudio) {
+                probeMedia3Formats(
+                    file = mergedAudioFile,
+                    isFmp4 = audioIsFmp4,
+                    wantVideo = false,
+                    wantAudio = true
+                ).second
+            } else {
+                null
+            }
+            val audioFmt = separateAudioFmt ?: muxedAudioFmt
+
+            if (videoFmt == null) {
+                return mapOf("ok" to false, "error" to "Track video tidak terbaca dari segmen HLS")
+            }
+
+            muxer = android.media.MediaMuxer(
+                outputPath,
+                android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            )
+            val videoDstTrack = muxer.addTrack(videoFmt)
+            val audioDstTrack = audioFmt?.let { muxer.addTrack(it) }
+            muxer.start()
+            muxerStarted = true
+
+            var totalSamples = pumpMedia3ToMuxer(
+                file = mergedVideoFile,
+                isFmp4 = videoIsFmp4,
+                videoDstTrack = videoDstTrack,
+                audioDstTrack = if (hasSeparateAudio) null else audioDstTrack,
+                mux = muxer
+            )
+            if (hasSeparateAudio && audioDstTrack != null) {
+                totalSamples += pumpMedia3ToMuxer(
+                    file = mergedAudioFile,
+                    isFmp4 = audioIsFmp4,
+                    videoDstTrack = null,
+                    audioDstTrack = audioDstTrack,
+                    mux = muxer
+                )
+            }
+
+            muxer.stop()
+            muxerStarted = false
+
+            val ok = totalSamples > 0 && outFile.exists() && outFile.length() > 64 * 1024
+            return if (ok) {
+                mapOf("ok" to true)
+            } else {
+                mapOf("ok" to false, "error" to "Hasil MP4 kosong ($totalSamples sampel)")
+            }
+        } catch (t: Throwable) {
+            try { outFile.delete() } catch (_: Throwable) {}
+            val msg = t.message?.take(120) ?: t.javaClass.simpleName
+            return mapOf("ok" to false, "error" to "Gagal remux MP4: $msg")
+        } finally {
+            try { mergedVideoFile.delete() } catch (_: Throwable) {}
+            try { mergedAudioFile.delete() } catch (_: Throwable) {}
+            try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) {}
+            try { muxer?.release() } catch (_: Throwable) {}
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val token = intent.getStringExtra(EXTRA_INTERNAL_TOKEN)
         val isTrustedInternalIntent = !token.isNullOrEmpty() && token == internalIntentToken
-        if (!isTrustedInternalIntent) {
-            return
-        }
-        val pipAction = intent.getStringExtra(EXTRA_PIP_ACTION)
-        if (!pipAction.isNullOrBlank()) {
-            if (pipAction == "open") {
-                cancelPendingPipExitCheck()
-                cancelNotificationById(PIP_NOTIF_ID)
+        if (isTrustedInternalIntent) {
+            val pipAction = intent.getStringExtra(EXTRA_PIP_ACTION)
+            if (!pipAction.isNullOrBlank()) {
+                if (pipAction == "open") {
+                    cancelPendingPipExitCheck()
+                    cancelNotificationById(PIP_NOTIF_ID)
+                }
+                notifyPipAction(pipAction)
             }
-            notifyPipAction(pipAction)
         }
-        val route = intent.getStringExtra(EXTRA_ROUTE)
+        val route = captureLaunchRoute(intent)
         if (!route.isNullOrBlank()) {
-            methodChannel?.invokeMethod("onOpenRoute", route)
+            val ch = methodChannel
+            if (ch != null) {
+                pendingOpenRoute = null
+                runOnUiThread {
+                    ch.invokeMethod("onOpenRoute", route)
+                }
+            }
         }
     }
 
@@ -378,6 +899,9 @@ class MainActivity : FlutterActivity() {
         if (awaitingPipExitOutcome && !inPipNow) {
             cancelPendingPipExitCheck()
             handleSystemPipDismissed()
+        } else if (!inPipNow && !pipInAppFloating) {
+            pipNotifGeneration.incrementAndGet()
+            cancelNotificationById(PIP_NOTIF_ID)
         }
     }
 
@@ -431,10 +955,9 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleSystemPipExpanded() {
+        pipNotifGeneration.incrementAndGet()
         cancelNotificationById(PIP_NOTIF_ID)
         if (pipInAppFloating) {
-            // User expanded from out-of-app System PiP while underlying route was Home/Detail:
-            // expand FloatingPipOverlay directly back into StreamPlayerScreen with the live controller!
             pipInAppFloating = false
             notifyPipAction("open")
         }
@@ -443,6 +966,7 @@ class MainActivity : FlutterActivity() {
     private fun handleSystemPipDismissed() {
         pipAutoEnterEnabled = false
         pipInAppFloating = false
+        pipNotifGeneration.incrementAndGet()
         cancelNotificationById(PIP_NOTIF_ID)
         notifyPipAction("stop")
         syncPictureInPictureParams()
@@ -450,6 +974,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         cancelPendingPipExitCheck()
+        pipNotifGeneration.incrementAndGet()
+        cancelNotificationById(PIP_NOTIF_ID)
+        notifExecutor.shutdownNow()
         networkSecurityGuard?.stopMonitoring()
         networkSecurityGuard = null
         posterCache.evictAll()
@@ -727,13 +1254,26 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             return null
         }
-        if (!parsedUri.scheme.equals("https", ignoreCase = true) ||
-            parsedUri.host.isNullOrBlank()
-        ) {
+        val host = parsedUri.host?.trim().orEmpty()
+        if (!parsedUri.scheme.equals("https", ignoreCase = true) || host.isBlank()) {
             return null
         }
+        val isSafeHost = try {
+            val addresses = InetAddress.getAllByName(host)
+            addresses.isNotEmpty() && addresses.none { addr ->
+                addr.isAnyLocalAddress ||
+                    addr.isLoopbackAddress ||
+                    addr.isLinkLocalAddress ||
+                    addr.isSiteLocalAddress ||
+                    addr.isMulticastAddress
+            }
+        } catch (_: Exception) {
+            false
+        }
+        if (!isSafeHost) return null
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = (URL(parsedUri.toString()).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+            conn = (URL(parsedUri.toString()).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 connectTimeout = 3000
                 readTimeout = 3000
                 instanceFollowRedirects = false
@@ -742,7 +1282,6 @@ class MainActivity : FlutterActivity() {
             if (conn.responseCode !in 200..299 ||
                 !conn.url.protocol.equals("https", ignoreCase = true)
             ) {
-                conn.disconnect()
                 return null
             }
             val bytes = conn.inputStream.use { input ->
@@ -760,10 +1299,11 @@ class MainActivity : FlutterActivity() {
                 }
                 out.toByteArray()
             }
-            conn.disconnect()
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         } catch (_: Exception) {
             null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -1054,9 +1594,10 @@ class MainActivity : FlutterActivity() {
         }
         ensureNotificationChannels()
 
+        val gen = pipNotifGeneration.incrementAndGet()
         val targetPoster = pipPosterUrl
         val targetBanner = pipBannerUrl
-        Thread {
+        notifExecutor.execute {
             val rawPoster = downloadBitmap(targetPoster)
             val rawBanner = if (!targetBanner.isNullOrBlank() && targetBanner != targetPoster) {
                 downloadBitmap(targetBanner) ?: rawPoster
@@ -1075,10 +1616,15 @@ class MainActivity : FlutterActivity() {
             }
 
             runOnUiThread {
+                val inPipNow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+                if (gen != pipNotifGeneration.get() || isFinishing || isDestroyed || (!inPipNow && !pipInAppFloating)) {
+                    result?.success(false)
+                    return@runOnUiThread
+                }
                 val posted = postPipNotificationNow(largeIcon, bigPicture)
                 result?.success(posted)
             }
-        }.start()
+        }
     }
 
     private fun postPipNotificationNow(largeIcon: Bitmap?, bigPicture: Bitmap?): Boolean {
@@ -1102,7 +1648,9 @@ class MainActivity : FlutterActivity() {
         val closeIntent = PendingIntent.getBroadcast(
             this,
             PIP_NOTIF_ID + 3,
-            internalBroadcastIntent(ACTION_PIP_CLOSE),
+            Intent(this, ScheduleReminderReceiver::class.java).apply {
+                action = ScheduleReminderReceiver.ACTION_PIP_DISMISS
+            },
             pendingIntentFlags()
         )
 
@@ -1126,9 +1674,9 @@ class MainActivity : FlutterActivity() {
             .setSubText("Mode Pop-up Layar")
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(true)
+            .setOngoing(false)
             .setOnlyAlertOnce(true)
-            .setAutoCancel(false)
+            .setAutoCancel(true)
             .setShowWhen(false)
             .setContentIntent(openIntent)
 
@@ -1201,6 +1749,7 @@ class MainActivity : FlutterActivity() {
         downloadedMb: Int,
         totalMb: Int,
         etaSeconds: Int,
+        speedLabel: String,
         isPaused: Boolean,
         posterUrl: String?,
         result: MethodChannel.Result
@@ -1225,6 +1774,7 @@ class MainActivity : FlutterActivity() {
                 downloadedMb = downloadedMb,
                 totalMb = totalMb,
                 etaSeconds = etaSeconds,
+                speedLabel = speedLabel,
                 isPaused = isPaused,
                 roundedPoster = cached
             )
@@ -1255,6 +1805,7 @@ class MainActivity : FlutterActivity() {
                     downloadedMb = downloadedMb,
                     totalMb = totalMb,
                     etaSeconds = etaSeconds,
+                    speedLabel = speedLabel,
                     isPaused = isPaused,
                     roundedPoster = rounded
                 )
@@ -1273,6 +1824,7 @@ class MainActivity : FlutterActivity() {
         downloadedMb: Int,
         totalMb: Int,
         etaSeconds: Int,
+        speedLabel: String,
         isPaused: Boolean,
         roundedPoster: Bitmap?
     ): Boolean {
@@ -1300,8 +1852,17 @@ class MainActivity : FlutterActivity() {
         val metaText = if (isPaused) {
             "$shortTitle · Dijeda ($downloadedMb/$totalMb MB)"
         } else {
-            val etaPart = if (etaSeconds > 0) " · ~${etaSeconds}d lagi" else ""
-            "$shortTitle · 4.8 MB/s$etaPart"
+            val etaPart = when {
+                etaSeconds >= 60 -> " · ~${etaSeconds / 60}m ${etaSeconds % 60}d lagi"
+                etaSeconds > 0 -> " · ~${etaSeconds}d lagi"
+                else -> ""
+            }
+            val cleanSpeed = speedLabel.trim()
+            if (cleanSpeed.isNotEmpty()) {
+                "$shortTitle · $cleanSpeed$etaPart"
+            } else {
+                "$shortTitle · $downloadedMb/$totalMb MB$etaPart"
+            }
         }
         val collapsedMeta = "$shortTitle · $downloadedMb/$totalMb MB ($progress%)"
 
@@ -1318,7 +1879,7 @@ class MainActivity : FlutterActivity() {
             .setColor(if (isPaused) PAUSED_SLATE else OMNIME_BLUE)
             .setContentTitle(titleText)
             .setContentText(metaText)
-            .setSubText(if (isPaused) "Dijeda" else "Live Update")
+            .setSubText(if (isPaused) "Dijeda" else "Mengunduh")
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(!isPaused)
@@ -1427,7 +1988,7 @@ class MainActivity : FlutterActivity() {
         }
         ensureNotificationChannels()
 
-        Thread {
+        notifExecutor.execute {
             val rawPoster = downloadBitmap(posterUrl)
             val rawBanner = if (!bannerUrl.isNullOrBlank() && bannerUrl != posterUrl) {
                 downloadBitmap(bannerUrl) ?: rawPoster
@@ -1446,6 +2007,10 @@ class MainActivity : FlutterActivity() {
             }
 
             runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    result.success(false)
+                    return@runOnUiThread
+                }
                 val posted = postNotificationNow(
                     id,
                     title,
@@ -1457,7 +2022,45 @@ class MainActivity : FlutterActivity() {
                 )
                 result.success(posted)
             }
-        }.start()
+        }
+    }
+
+    private fun scheduleReminderNotification(
+        id: Int,
+        triggerAtMs: Long,
+        title: String,
+        body: String,
+        subText: String?,
+        route: String?
+    ): Boolean {
+        if (!hasNotificationPermission() || title.isBlank() || body.isBlank()) return false
+        if (triggerAtMs <= System.currentTimeMillis() + 5_000L) return false
+        ensureNotificationChannels()
+
+        val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(this, ScheduleReminderReceiver::class.java).apply {
+            action = ScheduleReminderReceiver.ACTION_SCHEDULE_REMINDER
+            putExtra(ScheduleReminderReceiver.EXTRA_NOTIF_ID, id)
+            putExtra(ScheduleReminderReceiver.EXTRA_TITLE, title)
+            putExtra(ScheduleReminderReceiver.EXTRA_BODY, body)
+            if (!subText.isNullOrBlank()) {
+                putExtra(ScheduleReminderReceiver.EXTRA_SUB_TEXT, subText)
+            }
+            if (!route.isNullOrBlank()) {
+                putExtra(ScheduleReminderReceiver.EXTRA_ROUTE, route)
+            }
+        }
+        val pi = PendingIntent.getBroadcast(this, id, intent, pendingIntentFlags())
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun postNotificationNow(

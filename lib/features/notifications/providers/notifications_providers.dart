@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/data/omnify_repository.dart';
 import '../../../core/models/anime_models.dart';
+import '../../../core/services/fcm_notification_service.dart';
 import '../../../core/services/system_notification_service.dart';
 import '../../home/providers/home_providers.dart';
 import '../../profile/providers/profile_providers.dart';
@@ -369,17 +370,6 @@ final unreadNotificationCountProvider = Provider<int>((ref) {
   return items.where((e) => e.isUnread).length;
 });
 
-String _notificationSubTextFor(NotificationCategory category) {
-  switch (category) {
-    case NotificationCategory.episodeRelease:
-      return 'Episode Baru';
-    case NotificationCategory.scheduleReminder:
-      return 'Jadwal Tayang';
-    case NotificationCategory.movieAdded:
-      return 'Movie Baru';
-  }
-}
-
 /// Shared coordinator ensuring newly arrived unread notifications post to the
 /// Android notification shade whenever release reminders are enabled.
 abstract final class NotificationTraySync {
@@ -413,7 +403,11 @@ abstract final class NotificationTraySync {
     required bool reminderEnabled,
     int maxPerBurst = 2,
   }) async {
-    if (!reminderEnabled || items.isEmpty) return;
+    if (!reminderEnabled) {
+      unawaited(FcmNotificationService.syncTopicSubscription(enabled: false));
+      return;
+    }
+    if (items.isEmpty) return;
     if (_syncing) {
       _queuedAnother = true;
       return;
@@ -423,33 +417,41 @@ abstract final class NotificationTraySync {
       final permitted = await SystemNotificationService.hasPermission();
       if (!permitted) return;
 
-      final candidates = items
-          .where((e) => e.isToday && e.isUnread)
-          .toList(growable: false);
-      if (candidates.isEmpty) return;
+      // Subscribe device to realtime FCM episode release topic so notifications
+      // arrive even when the app is completely closed.
+      unawaited(FcmNotificationService.syncTopicSubscription(enabled: true));
 
-      var postedCount = 0;
-      for (final item in candidates) {
-        if (postedCount >= maxPerBurst) break;
-        if (await SystemNotificationService.isNotificationPushed(item.id)) {
+      // Schedule native background alarms for upcoming schedule reminders today
+      // so they fire at airing time even when the app is closed.
+      final now = DateTime.now();
+      final nowMinutes = now.hour * 60 + now.minute;
+      for (final item in items) {
+        if (item.category != NotificationCategory.scheduleReminder ||
+            !item.isToday) {
           continue;
         }
-        final bannerUrl = await resolveBannerUrl(repo, item);
-        final animeId = item.animeItem?.id.trim() ?? '';
-        final posted = await SystemNotificationService.showNotification(
-          stableKey: item.id,
-          title: item.title,
-          body: item.body,
-          subText: _notificationSubTextFor(item.category),
-          posterUrl: item.posterUrl,
-          bannerUrl: bannerUrl,
-          route: animeId.isNotEmpty
-              ? '/anime/${Uri.encodeComponent(animeId)}'
-              : null,
+        final airMin = item.scheduleItem?.airMinutesOfDay;
+        if (airMin == null || airMin <= nowMinutes) continue;
+        final triggerAt = DateTime(
+          now.year,
+          now.month,
+          now.day,
+          airMin ~/ 60,
+          airMin % 60,
         );
-        if (posted) {
-          postedCount++;
-        }
+        final animeId = item.animeItem?.id.trim() ?? '';
+        unawaited(
+          SystemNotificationService.scheduleNotification(
+            stableKey: item.id,
+            triggerAt: triggerAt,
+            title: item.title,
+            body: item.body,
+            subText: 'Jadwal Tayang',
+            route: animeId.isNotEmpty
+                ? '/anime/${Uri.encodeComponent(animeId)}'
+                : null,
+          ),
+        );
       }
     } finally {
       _syncing = false;

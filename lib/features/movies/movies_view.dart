@@ -35,11 +35,6 @@ class _MoviesViewState extends ConsumerState<MoviesView> {
     'Thriller',
     'Sci-Fi',
   ];
-  static const List<String> _categories = <String>[
-    'Semua',
-    'Anime',
-    'Film',
-  ];
   static const double _refreshTriggerOffset = 68.0;
 
   final ValueNotifier<double> _pullOffset = ValueNotifier<double>(0.0);
@@ -135,13 +130,6 @@ class _MoviesViewState extends ConsumerState<MoviesView> {
     }
   }
 
-  void _selectCategory(String category) {
-    final current = ref.read(selectedMovieCategoryProvider);
-    if (current == category) return;
-    HapticFeedback.selectionClick();
-    ref.read(selectedMovieCategoryProvider.notifier).state = category;
-  }
-
   void _openAnimeDetail(AnimeItem item) {
     if (item.id.trim().isEmpty) return;
     HapticFeedback.lightImpact();
@@ -232,21 +220,22 @@ class _MoviesViewState extends ConsumerState<MoviesView> {
     required List<AnimeItem> filteredItems,
   }) {
     final catalog = catalogAsync.valueOrNull;
-    if (catalog == null && catalogAsync.isLoading) {
-      return 'Memuat katalog film layar lebar...';
+    const noun = 'anime movie';
+    if (catalogAsync.isLoading && !_manualRefreshing) {
+      return 'Memuat katalog $noun...';
     }
     if (selectedGenre != 'Semua') {
-      return '${filteredItems.length} film $selectedGenre · Sub Indo';
+      return '${filteredItems.length} $noun $selectedGenre · Sub Indo';
     }
     final total = catalog?.totalItems ?? filteredItems.length;
     if (total >= 50) {
-      return '50+ film layar lebar · Sub Indo';
+      return '50+ $noun · Sub Indo';
     }
     if (total > 0) {
       final suffix = (catalog?.hasNextPage == true) ? '+' : '';
-      return '$total$suffix film layar lebar · Sub Indo';
+      return '$total$suffix $noun · Sub Indo';
     }
-    return 'Film layar lebar pilihan · Sub Indo';
+    return 'Katalog $noun pilihan · Sub Indo';
   }
 
   @override
@@ -254,13 +243,11 @@ class _MoviesViewState extends ConsumerState<MoviesView> {
     final topInset = MediaQuery.of(context).padding.top;
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final selectedGenre = ref.watch(selectedMovieGenreProvider);
-    final selectedCategory = ref.watch(selectedMovieCategoryProvider);
     final catalogAsync = ref.watch(moviesCatalogProvider);
     final isLoadingMore = ref.watch(moviesLoadingMoreProvider);
 
     final catalog = catalogAsync.valueOrNull;
     final allItems = catalog?.items ?? const <AnimeItem>[];
-    // Category is filtered server-side via ?category=; here we only apply the genre chip.
     final filteredItems = _filterByGenre(allItems, selectedGenre);
     final buckets = _partitionMovies(filteredItems);
     final subtitle = _subtitleFor(
@@ -311,12 +298,6 @@ class _MoviesViewState extends ConsumerState<MoviesView> {
                         ),
                         const SizedBox(height: 16),
                         _GenreSegmentedControl(
-                          genres: _categories,
-                          selectedGenre: selectedCategory,
-                          onSelect: _selectCategory,
-                        ),
-                        const SizedBox(height: 10),
-                        _GenreSegmentedControl(
                           genres: _genres,
                           selectedGenre: selectedGenre,
                           onSelect: _selectGenre,
@@ -327,7 +308,7 @@ class _MoviesViewState extends ConsumerState<MoviesView> {
                 ),
 
                 // 2. Loading / Error / Empty / Full Content
-                if (catalog == null && catalogAsync.isLoading)
+                if (catalogAsync.isLoading && !_manualRefreshing)
                   const SliverToBoxAdapter(
                     child: OmnimeMoviesBodySkeleton(),
                   )

@@ -45,7 +45,7 @@ Omnime adalah sisi klien (tampilan Android) yang mengambil katalog, pencarian, j
 | Beranda & Katalog | Sorotan hero, daftar lanjut tonton, katalog Anime, Donghua, Movie (filter kategori `Semua`, `Anime`, `Film` plus genre), serta jadwal tayang 7 hari dalam zona waktu `WIB`, `WITA`, `WIT`, atau `JST`. |
 | Pencarian & Filter | Saran judul instan saat mengetik, filter status (`Ongoing`, `Completed`, `Donghua`, `Movie`), filter genre, dan pengurutan katalog dengan skeleton loading plus pull-to-refresh. |
 | Pemutar Video | Pilihan resolusi streaming, pergantian mirror server otomatis saat gagal/buffer macet, fallback WebView embed yang dibatasi ke host tepercaya, skip OP/ED dari API, auto-next episode, gestur kecerahan/volume, ketuk 2x seek, serta Mode Popup / Android PiP. |
-| Unduhan & Notifikasi | Antrean unduhan offline ke direktori privat aplikasi dengan kontrol Jeda, Lanjut, dan Batal serta notifikasi progres Android Live Update (`ProgressStyle` di Android 16+ / custom remote view di versi lebih lama). |
+| Unduhan & Notifikasi | Notifikasi push realtime episode baru via Firebase Cloud Messaging (topic `omnime_releases`), pengingat jadwal tayang lokal (`AlarmManager`), inbox notifikasi dalam aplikasi, serta antrean unduhan offline dengan notifikasi progres Android Live Update. |
 | Akun & Sinkronisasi | Masuk dengan akun Google melalui Firebase Auth, lalu menyimpan daftar bookmark, progres tonton, dan riwayat per akun (`users/{uid}`) di Cloud Firestore dengan dukungan cache lokal. |
 | Keamanan Jaringan | Memaksa koneksi soket langsung (`DIRECT`), memblokir trafik saat VPN atau proxy aktif di perangkat, dan menolak URL stream cleartext/alamat internal. |
 
@@ -68,7 +68,9 @@ Setiap permintaan dari aplikasi ke backend mengirim dua header: `X-App-Id` sebag
 .
 ├── android/                   # Konfigurasi Gradle Kotlin (.kts), AndroidManifest, MainActivity.kt, google-services.json
 ├── assets/                    # Ikon SVG logogram & aset gambar lokal fallback
-├── docs/screenshots/          # Tangkapan layar UI untuk dokumentasi
+├── docs/
+│   ├── fcm-notifier/          # Template skrip & GitHub Actions cron untuk push FCM realtime (untuk fork)
+│   └── screenshots/           # Tangkapan layar UI untuk dokumentasi
 ├── lib/
 │   ├── core/                  # Auth, app_config.dart, repository API/Firestore, network guard, theme, widget bersama
 │   └── features/              # Layar & provider per modul (home, detail, player, movies, donghua, schedule, search, downloads, profile, settings)
@@ -198,6 +200,24 @@ flutter build appbundle --release --obfuscate --split-debug-info=build/app/outpu
 
 5. **Pengamanan sebelum sebar ke publik**: di Google Cloud Console -> Credentials -> Android API Key, batasi key ke **Android apps** (`com.omnifylabs.anime.app` + SHA-1 keystore rilis). Setelah fase development selesai, hapus SHA-1 debug dari Firebase/OAuth Client produksi.
 
+### 6. Setup Notifikasi Push Realtime (FCM) — Opsional untuk Fork
+
+Aplikasi ini sudah terintegrasi dengan `firebase_messaging` dan otomatis berlangganan (*subscribe*) ke topic **`omnime_releases`** saat pengingat episode aktif.
+
+> [!NOTE]
+> Jika kamu tidak menjalankan pengirim FCM sendiri, aplikasi hasil fork tetap berjalan normal tanpa error (inbox notifikasi dalam aplikasi dan pengingat jadwal tayang lokal via `AlarmManager` tetap aktif). Namun push otomatis saat aplikasi tertutup hanya bisa dikirim oleh pemilik project Firebase-mu sendiri (Google FCM tidak mengizinkan lintas project).
+
+Untuk mengaktifkan push realtime episode baru dari Omnify Anime API ke project Firebase milikmu secara gratis:
+
+1. Buka **Firebase Console -> Project Settings -> Service accounts -> Generate new private key** lalu unduh file `.json`. *(Jangan pernah commit file ini ke Git.)*
+2. Salin template workflow [docs/fcm-notifier/fcm-notify.yml.example](docs/fcm-notifier/fcm-notify.yml.example) ke `.github/workflows/fcm-notify.yml` di repo fork milikmu.
+3. Di **GitHub Repository -> Settings -> Secrets and variables -> Actions**, tambahkan 2 secret:
+   - `OMNIFY_API_KEY`: API key kamu dari [@omnifylabs1_bot](https://t.me/omnifylabs1_bot)
+   - `FIREBASE_SERVICE_ACCOUNT_JSON`: isi file Service Account `.json` dari langkah 1
+4. Jalankan workflow sekali lewat **Actions -> FCM Episode Release Notifier -> Run workflow** untuk seeding awal. Setelah itu, skrip [docs/fcm-notifier/notify.mjs](docs/fcm-notifier/notify.mjs) akan mengecek `GET /anime/latest` tiap 15 menit dan mengirim push FCM HTTP v1 ke topic `omnime_releases` (channel `omnime_episode_releases`, deep-link `data.route = /anime/<id>`).
+
+Jika kamu juga melakukan *self-host* backend `omnify-anime`, kamu cukup mengisi `FCM_SERVICE_ACCOUNT_PATH` (atau `FCM_SERVICE_ACCOUNT_JSON`) di `.env` backend dan tidak perlu workflow GitHub Actions di atas.
+
 ---
 
 ## Prompt untuk AI agent
@@ -283,6 +303,13 @@ Daftar simpanan, progres tonton per episode, dan riwayat tontonan disimpan di Cl
 <summary><strong>Apakah bisa dipakai menonton tanpa koneksi internet?</strong></summary>
 
 Hanya episode yang sudah kamu unduh ke penyimpanan offline aplikasi. Penjelajahan katalog, pencarian, jadwal tayang, dan pemutaran stream membutuhkan koneksi internet aktif ke API.
+
+</details>
+
+<details>
+<summary><strong>Kenapa notifikasi push saat aplikasi ditutup belum masuk di build fork saya?</strong></summary>
+
+Aplikasi otomatis subscribe ke topic FCM `omnime_releases` pada project Firebase yang kamu pasang di `google-services.json`. Karena Google FCM memblokir pengiriman lintas project, push dari server resmi Omnime hanya masuk ke APK resmi. Untuk mengaktifkan push realtime di build fork milikmu, aktifkan workflow gratis di `docs/fcm-notifier/fcm-notify.yml.example` dengan API key dan Service Account Firebase milikmu sendiri (lihat bagian **Setup Notifikasi Push Realtime (FCM)** di atas).
 
 </details>
 

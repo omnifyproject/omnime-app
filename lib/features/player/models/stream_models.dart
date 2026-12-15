@@ -7,20 +7,6 @@ import '../../../core/models/anime_models.dart';
 /// Prevents cleartext `http://`, LAN/metadata SSRF targets, binary downloads,
 /// and 2-label public-suffix open redirects (e.g. `*.co.id`, `*.blogspot.com`).
 abstract final class StreamUrlSecurity {
-  static const Set<String> _twoLabelPublicSuffixes = <String>{
-    'co.id', 'or.id', 'ac.id', 'sch.id', 'go.id', 'web.id', 'my.id', 'biz.id',
-    'net.id',
-    'co.uk', 'org.uk', 'ac.uk', 'gov.uk',
-    'com.au', 'net.au', 'org.au',
-    'co.jp', 'ne.jp', 'or.jp', 'ac.jp',
-    'com.sg', 'com.my', 'com.ph', 'com.vn', 'com.tw', 'com.hk', 'com.br',
-    'com.mx', 'co.kr', 'co.in', 'org.in', 'net.in', 'com.cn', 'net.cn',
-    'org.cn', 'com.tr', 'co.za', 'co.nz',
-    'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'blogspot.com',
-    'herokuapp.com', 'vercel.app', 'netlify.app', 'web.app',
-    'firebaseapp.com', 'appspot.com', 'amazonaws.com',
-  };
-
   static const List<String> _disallowedPayloadExtensions = <String>[
     '.apk', '.xapk', '.apkm', '.aab', '.exe', '.msi', '.bat', '.cmd', '.sh',
     '.dmg', '.pkg',
@@ -128,7 +114,7 @@ abstract final class StreamUrlSecurity {
     if (!isSafeExternalHost(c) || !isSafeExternalHost(b)) return false;
     if (c == b) return true;
 
-    // Never share sibling scopes when either side is a raw IP literal.
+    // Never share subdomain scopes when either side is a raw IP literal.
     if (_tryParseIpv4(b) != null ||
         _tryParseIpv6(b) != null ||
         _tryParseIpv4(c) != null ||
@@ -136,19 +122,7 @@ abstract final class StreamUrlSecurity {
       return false;
     }
 
-    if (c.endsWith('.$b')) return true;
-
-    final bParts = b.split('.');
-    if (bParts.length < 2) return false;
-    final tailTwo = '${bParts[bParts.length - 2]}.${bParts.last}';
-    final String rootDomain;
-    if (_twoLabelPublicSuffixes.contains(tailTwo)) {
-      if (bParts.length < 3) return false;
-      rootDomain = '${bParts[bParts.length - 3]}.$tailTwo';
-    } else {
-      rootDomain = tailTwo;
-    }
-    return c == rootDomain || c.endsWith('.$rootDomain');
+    return c.endsWith('.$b');
   }
 }
 
@@ -230,6 +204,7 @@ class StreamServerOption {
     required this.shortLabel,
     required this.subtitle,
     required this.url,
+    this.downloadUrl,
     this.quality = 'Auto',
     this.isDirectVideo = false,
     this.headers = const <String, String>{},
@@ -240,9 +215,41 @@ class StreamServerOption {
   final String shortLabel;
   final String subtitle;
   final String url;
+  final String? downloadUrl;
   final String quality;
   final bool isDirectVideo;
   final Map<String, String> headers;
+
+  bool get isHlsStream =>
+      url.toLowerCase().contains('.m3u8') ||
+      subtitle.toLowerCase().contains('hls');
+
+  bool get isDownloadableMp4 =>
+      isDirectVideo &&
+      !isHlsStream &&
+      (downloadUrl?.isNotEmpty == true || url.trim().isNotEmpty);
+
+  /// True for any direct media stream (progressive MP4 or HLS `.m3u8`) that
+  /// can be saved offline as a local `.mp4` file.
+  bool get isDownloadable =>
+      isDirectVideo &&
+      (downloadUrl?.isNotEmpty == true || url.trim().isNotEmpty);
+
+  String? get resolvedDownloadUrl {
+    if (!isDownloadable) return null;
+    if (isHlsStream) {
+      final clean = url.trim();
+      return clean.isEmpty ? null : clean;
+    }
+    if (downloadUrl != null && downloadUrl!.trim().isNotEmpty) {
+      return downloadUrl!.trim();
+    }
+    final clean = url.trim();
+    if (clean.isEmpty) return null;
+    if (clean.contains('download=1')) return clean;
+    final sep = clean.contains('?') ? '&' : '?';
+    return '$clean${sep}download=1';
+  }
 }
 
 /// Complete resolved stream payload from `GET /anime/episode?id=<episodeId>`.
@@ -567,13 +574,18 @@ class EpisodeStreamData {
       return null;
     }
 
+    const allowedStreamHeaders = <String>{'referer', 'origin', 'user-agent'};
     Map<String, String> parseHeaders(dynamic raw) {
       if (raw is! Map) return const <String, String>{};
       final out = <String, String>{};
       raw.forEach((k, v) {
         final key = k?.toString().trim() ?? '';
         final val = v?.toString().trim() ?? '';
-        if (key.isNotEmpty && val.isNotEmpty) out[key] = val;
+        if (key.isNotEmpty &&
+            val.isNotEmpty &&
+            allowedStreamHeaders.contains(key.toLowerCase())) {
+          out[key] = val;
+        }
       });
       return out;
     }
@@ -585,6 +597,7 @@ class EpisodeStreamData {
 
     void registerSource({
       required String url,
+      String? downloadUrl,
       String? serverName,
       String? qualityRaw,
       String? mimeType,
@@ -596,6 +609,15 @@ class EpisodeStreamData {
       if (!StreamUrlSecurity.isSafeExternalMediaUri(parsedUri) ||
           StreamUrlSecurity.isDisallowedPayloadUri(parsedUri!)) {
         return;
+      }
+      String? safeDownloadUrl;
+      final rawDl = downloadUrl?.trim();
+      if (rawDl != null && rawDl.isNotEmpty) {
+        final dlUri = Uri.tryParse(rawDl);
+        if (StreamUrlSecurity.isSafeExternalMediaUri(dlUri) &&
+            !StreamUrlSecurity.isDisallowedPayloadUri(dlUri!)) {
+          safeDownloadUrl = rawDl;
+        }
       }
 
       final qLabel =
@@ -626,6 +648,7 @@ class EpisodeStreamData {
             shortLabel: shortLbl,
             subtitle: metaSub,
             url: cleanedUrl,
+            downloadUrl: safeDownloadUrl,
             quality: qLabel,
             isDirectVideo: isDirect,
             headers: mergedHeaders,
@@ -700,9 +723,11 @@ class EpisodeStreamData {
               map['iframe'] ??
               map['link'],
         );
+        final explicitDownloadUrl = parseStr(map['download_url']);
         if (directUrl != null) {
           registerSource(
             url: directUrl,
+            downloadUrl: explicitDownloadUrl,
             serverName: localName,
             qualityRaw: localQ,
             mimeType: localMime,
@@ -780,6 +805,47 @@ class EpisodeStreamData {
       servers: servers,
       qualities: realQualities,
     );
+  }
+
+  /// Picks the best downloadable server (direct `.mp4` or HLS `.m3u8` remuxed
+  /// to `.mp4`) matching the requested quality, preferring progressive MP4 over
+  /// HLS for the same resolution.
+  StreamServerOption? pickDownloadableServer(String preferredQuality) {
+    final downloadable =
+        servers.where((s) => s.isDownloadable).toList(growable: false);
+    if (downloadable.isEmpty) return null;
+
+    final wanted =
+        normalizeQualityLabel(preferredQuality)?.toLowerCase() ?? '';
+    if (wanted.isNotEmpty) {
+      for (final s in downloadable) {
+        if (s.quality.toLowerCase() == wanted && s.isDownloadableMp4) return s;
+      }
+      for (final s in downloadable) {
+        if (s.quality.toLowerCase() == wanted) return s;
+      }
+    }
+    for (final s in downloadable) {
+      if (s.isDownloadableMp4) return s;
+    }
+    return downloadable.first;
+  }
+
+  /// Picks the best direct `.mp4` server for offline download matching the
+  /// requested quality (e.g. `'720p HD'`), falling back to any direct `.mp4`.
+  StreamServerOption? pickDownloadableMp4Server(String preferredQuality) {
+    final mp4Servers =
+        servers.where((s) => s.isDownloadableMp4).toList(growable: false);
+    if (mp4Servers.isEmpty) return null;
+
+    final wanted =
+        normalizeQualityLabel(preferredQuality)?.toLowerCase() ?? '';
+    if (wanted.isNotEmpty) {
+      for (final s in mp4Servers) {
+        if (s.quality.toLowerCase() == wanted) return s;
+      }
+    }
+    return mp4Servers.first;
   }
 
   /// Offline/Dev Mode fallback payload used when unauthenticated (tests / Dev Mode).
