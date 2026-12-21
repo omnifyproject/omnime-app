@@ -709,9 +709,12 @@ class SupabaseWatchStore {
       },
       data: rows,
     );
-    if (_isOk(res)) {
-      await refreshSavedAnime(uid);
+    if (!_isOk(res)) {
+      throw StateError(
+        'Supabase saved_anime import failed (${res?.statusCode})',
+      );
     }
+    await refreshSavedAnime(uid);
   }
 
   Future<void> importWatchProgress(
@@ -754,9 +757,12 @@ class SupabaseWatchStore {
       },
       data: rows,
     );
-    if (_isOk(res)) {
-      await refreshContinueWatching(uid);
+    if (!_isOk(res)) {
+      throw StateError(
+        'Supabase watch_progress import failed (${res?.statusCode})',
+      );
     }
+    await refreshContinueWatching(uid);
   }
 
   Future<void> importWatchHistory(
@@ -796,8 +802,11 @@ class SupabaseWatchStore {
       },
       data: rows,
     );
-    if (_isOk(res)) {
-      await refreshWatchHistory(uid);
+    if (!_isOk(res)) {
+      throw StateError(
+        'Supabase watch_history import failed (${res?.statusCode})',
+      );
     }
+    await refreshWatchHistory(uid);
   }
 }

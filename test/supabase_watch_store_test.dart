@@ -324,4 +324,55 @@ void main() {
     expect(postedSaved[0]['poster_url'], 'https://anime.omnifylabs.sbs/proxy/image/legacy1');
     expect(postedSaved[1]['poster_url'], isNull);
   });
+
+  test('batch importers throw on non-2xx so migration flag is never latched on failure', () async {
+    final adapter = _MockPostgrestAdapter((_) => (statusCode: 500, body: null));
+    final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 600))
+      ..httpClientAdapter = adapter;
+    final store = SupabaseWatchStore(
+      baseUrl: 'https://demo.supabase.co',
+      anonKey: 'sb_publishable_demo',
+      dio: dio,
+      tokenProvider: ({bool forceRefresh = false}) async => 'valid-jwt',
+    );
+
+    await expectLater(
+      store.importSavedAnime('uid-1', <SavedAnimeEntry>[
+        SavedAnimeEntry(
+          id: 'legacy-1',
+          title: 'Legacy Anime',
+          savedAt: DateTime.utc(2026, 12, 1),
+        ),
+      ]),
+      throwsA(isA<StateError>()),
+    );
+    await expectLater(
+      store.importWatchProgress('uid-1', <WatchProgressEntry>[
+        WatchProgressEntry(
+          animeId: 'legacy-1',
+          title: 'Legacy Anime',
+          episodeNumber: 1,
+          episodeLabel: 'EP 1',
+          positionSeconds: 120,
+          durationSeconds: 1440,
+          updatedAt: DateTime.utc(2026, 12, 1),
+        ),
+      ]),
+      throwsA(isA<StateError>()),
+    );
+    await expectLater(
+      store.importWatchHistory('uid-1', <WatchHistoryEntry>[
+        WatchHistoryEntry(
+          id: 'legacy-1_ep_1',
+          animeId: 'legacy-1',
+          title: 'Legacy Anime',
+          episodeNumber: 1,
+          episodeLabel: 'Ep 1',
+          watchedMinutes: 24,
+          watchedAt: DateTime.utc(2026, 12, 1),
+        ),
+      ]),
+      throwsA(isA<StateError>()),
+    );
+  });
 }

@@ -150,19 +150,22 @@ class UserProfileRepository {
         return;
       }
 
+      // Force server read so an offline cold-start with empty local cache
+      // can never mark migration done before real server data is fetched.
+      const serverOnly = GetOptions(source: Source.server);
       final results = await Future.wait<QuerySnapshot<Map<String, dynamic>>>([
         savedCol
             .orderBy('savedAt', descending: true)
             .limit(maxSavedAnimeItems)
-            .get(),
+            .get(serverOnly),
         progressCol
             .orderBy('updatedAt', descending: true)
             .limit(maxContinueWatchingItems)
-            .get(),
+            .get(serverOnly),
         historyCol
             .orderBy('watchedAt', descending: true)
             .limit(maxWatchHistoryItems)
-            .get(),
+            .get(serverOnly),
       ]);
 
       final savedEntries = results[0]
