@@ -35,12 +35,28 @@ class _User extends Fake implements User {
 class _Profile extends Fake implements UserProfileRepository {
   final saved = <int>[];
   final completed = <int>[];
+  final _playbacks = UserProfileRepository();
+
+  @override
+  WatchPlayback startWatchPlayback({
+    required String uid,
+    required String animeId,
+    required int episode,
+    WatchPlayback? previous,
+  }) => _playbacks.startWatchPlayback(
+    uid: uid,
+    animeId: animeId,
+    episode: episode,
+    previous: previous,
+  );
   @override
   dynamic noSuchMethod(Invocation call) {
     if (call.memberName == #saveWatchProgress) {
       saved.add(call.namedArguments[#entry].positionSeconds as int);
     } else if (call.memberName == #recordCompletedEpisode) {
       completed.add(call.namedArguments[#episodeNumber] as int);
+    } else if (call.memberName == #flushPendingCompletions) {
+      return Future<void>.value();
     } else {
       return super.noSuchMethod(call);
     }

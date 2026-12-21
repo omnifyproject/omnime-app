@@ -326,12 +326,11 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
         break;
       case _ClearDataScope.allLocalData:
         title = 'Hapus Data Lokal?';
-        subtitle = 'Data Profil Saya tersimpan di perangkat ini';
-        leadCopy = 'Tindakan ini menghapus data dari penyimpanan perangkat:';
+        subtitle = 'Riwayat dan daftar tersimpan di akun tetap ada.';
+        leadCopy = 'Data yang dihapus dari perangkat ini:';
         bullets = const <String>[
-          '• Riwayat tontonan & progres episode',
-          '• Daftar tersimpan (koleksi)',
-          '• Preferensi & cache sementara',
+          '• Unduhan dan riwayat pencarian',
+          '• Setelan aplikasi dan cache',
         ];
         confirmLabel = 'Ya, Hapus Data';
         break;
@@ -502,12 +501,6 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
           }
           break;
         case _ClearDataScope.allLocalData:
-          if (user != null) {
-            await Future.wait<void>([
-              repo.clearWatchHistory(user.uid),
-              repo.clearSavedAnime(user.uid),
-            ]);
-          }
           await HomeCacheStore.clearAll();
           await ref.read(downloadsProvider.notifier).clearAll();
           await ref.read(recentSearchesProvider.notifier).clearAll();
@@ -754,7 +747,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
                         const _SettingsDivider(),
                         _SettingsActionRow(
                           title: 'Daftar Tersimpan',
-                          subtitle: 'Anime & movie tersimpan di lokal',
+                          subtitle: 'Judul yang tersimpan di akun',
                           trailingLabel: 'Hapus',
                           trailingColor: OmnimeColors.accentBlue,
                           onTap: () => _openConfirmClearSheet(
@@ -774,7 +767,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
                         const _SettingsDivider(),
                         _SettingsActionRow(
                           title: 'Hapus Semua Data Lokal',
-                          subtitle: 'Hapus riwayat, tersimpan & setelan perangkat',
+                          subtitle: 'Hapus unduhan, cache, dan setelan perangkat',
                           trailingLabel: 'Hapus Semua ›',
                           trailingColor: OmnimeColors.dangerText,
                           onTap: () => _openConfirmClearSheet(

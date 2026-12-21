@@ -54,10 +54,7 @@ part 'parts/stream_player_portrait_body.dart';
 part 'parts/stream_player_stage.dart';
 
 /// Opens [StreamPlayerScreen] via GoRouter when available, falling back to Navigator.
-Future<void> openStreamPlayer(
-  BuildContext context,
-  StreamPlayerArgs args,
-) {
+Future<void> openStreamPlayer(BuildContext context, StreamPlayerArgs args) {
   if (args.animeId.trim().isEmpty) return Future<void>.value();
   HapticFeedback.lightImpact();
   final epNum = args.episodeNumber > 0 ? args.episodeNumber : 1;
@@ -90,10 +87,7 @@ Future<void> openStreamPlayer(
 }
 
 /// Resumes playback directly from a saved [WatchProgressEntry].
-Future<void> openWatchEntry(
-  BuildContext context,
-  WatchProgressEntry entry,
-) {
+Future<void> openWatchEntry(BuildContext context, WatchProgressEntry entry) {
   final epNum = entry.episodeNumber > 0 ? entry.episodeNumber : 1;
   return openStreamPlayer(
     context,
@@ -125,7 +119,8 @@ Future<void> openAnimePlayback(
       .cast<WatchProgressEntry?>()
       .firstOrNull;
   if (explicitEpisodeNumber != null && explicitEpisodeNumber > 0) {
-    final posSec = (saved != null && saved.episodeNumber == explicitEpisodeNumber)
+    final posSec =
+        (saved != null && saved.episodeNumber == explicitEpisodeNumber)
         ? saved.positionSeconds
         : 0;
     return openStreamPlayer(
@@ -154,10 +149,7 @@ Future<void> openAnimePlayback(
 }
 
 class StreamPlayerScreen extends ConsumerStatefulWidget {
-  const StreamPlayerScreen({
-    super.key,
-    required this.args,
-  });
+  const StreamPlayerScreen({super.key, required this.args});
 
   final StreamPlayerArgs args;
 
@@ -272,9 +264,9 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   AnimeDetail? _cachedDetail;
 
   AnimeDetailArgs get _detailArgs => AnimeDetailArgs(
-        animeId: widget.args.animeId,
-        seedItem: widget.args.seedItem,
-      );
+    animeId: widget.args.animeId,
+    seedItem: widget.args.seedItem,
+  );
 
   void _mutate(VoidCallback fn) {
     if (mounted) {
@@ -285,8 +277,9 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   @override
   void initState() {
     super.initState();
-    _currentEpisodeNumber =
-        widget.args.episodeNumber > 0 ? widget.args.episodeNumber : 1;
+    _currentEpisodeNumber = widget.args.episodeNumber > 0
+        ? widget.args.episodeNumber
+        : 1;
     _currentEpisodeId = (widget.args.episodeId?.trim().isNotEmpty == true)
         ? widget.args.episodeId!.trim()
         : '${widget.args.animeId}-ep-$_currentEpisodeNumber';
@@ -319,8 +312,9 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     SystemNotificationService.setPipActionHandler(
       DeviceControlsService.dispatchPipAction,
     );
-    _pipActionSub =
-        DeviceControlsService.pipActions.listen(_handleNativePipAction);
+    _pipActionSub = DeviceControlsService.pipActions.listen(
+      _handleNativePipAction,
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -371,10 +365,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     }
     _lastNativePipSignature = null;
     unawaited(
-      DeviceControlsService.setPipState(
-        enabled: false,
-        inAppFloating: false,
-      ),
+      DeviceControlsService.setPipState(enabled: false, inAppFloating: false),
     );
     unawaited(SystemNotificationService.cancelPipNotification());
   }
@@ -400,7 +391,9 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
         });
       }
     }
-    DeviceControlsService.inSystemPipMode.removeListener(_handleSystemPipChange);
+    DeviceControlsService.inSystemPipMode.removeListener(
+      _handleSystemPipChange,
+    );
     _pipActionSub?.cancel();
     _controlsHideTimer?.cancel();
     _demoClockTimer?.cancel();
@@ -424,10 +417,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     }
     if (!_handedOffToPip) {
       unawaited(
-        DeviceControlsService.setPipState(
-          enabled: false,
-          inAppFloating: false,
-        ),
+        DeviceControlsService.setPipState(enabled: false, inAppFloating: false),
       );
       unawaited(SystemNotificationService.cancelPipNotification());
     }
@@ -509,7 +499,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     final offlineDl = _currentOfflineDownloadItem();
     final dlQuality = offlineDl != null
         ? (EpisodeStreamData.normalizeQualityLabel(offlineDl.qualityLabel) ??
-            offlineDl.qualityLabel)
+              offlineDl.qualityLabel)
         : '';
     _playingOfflineFile = true;
     if (dlQuality.isNotEmpty) {
@@ -518,15 +508,13 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     _streamErrorMessage = null;
     if (!_didSuppressOfflineBanner) {
       _didSuppressOfflineBanner = true;
-      _offlineBannerCountNotifier ??=
-          ref.read(suppressOfflineBannerCountProvider.notifier);
+      _offlineBannerCountNotifier ??= ref.read(
+        suppressOfflineBannerCountProvider.notifier,
+      );
       _offlineBannerCountNotifier!.state =
           _offlineBannerCountNotifier!.state + 1;
     }
-    await _initializeNativeVideo(
-      file: file,
-      seekTo: _position,
-    );
+    await _initializeNativeVideo(file: file, seekTo: _position);
   }
 
   String _formatSpeedLabel(double s) {
@@ -580,28 +568,33 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     });
 
     final detailAsync = ref.watch(animeDetailProvider(_detailArgs));
-    final currentUid = ref.read(authStateProvider).value?.uid ??
+    final currentUid =
+        ref.read(authStateProvider).value?.uid ??
         ref.read(authServiceProvider).currentUser?.uid;
-    final detail = detailAsync.valueOrNull ??
+    final detail =
+        detailAsync.valueOrNull ??
         widget.args.detail ??
         (widget.args.seedItem != null
             ? AnimeDetail.fromSeedItem(widget.args.seedItem!)
             : currentUid == null
-                ? AnimeDetail.seedFallback(widget.args.animeId)
-                : AnimeDetail(
-                    id: widget.args.animeId,
-                    title: (widget.args.animeTitle?.trim().isNotEmpty == true)
-                        ? widget.args.animeTitle!.trim()
-                        : 'Memuat...',
-                    status: 'Ongoing',
-                    type: 'TV',
-                    episodes: const <AnimeEpisode>[],
-                    isFullDetailLoaded: false,
-                  ));
+            ? AnimeDetail.seedFallback(widget.args.animeId)
+            : AnimeDetail(
+                id: widget.args.animeId,
+                title: (widget.args.animeTitle?.trim().isNotEmpty == true)
+                    ? widget.args.animeTitle!.trim()
+                    : 'Memuat...',
+                status: 'Ongoing',
+                type: 'TV',
+                episodes: const <AnimeEpisode>[],
+                isFullDetailLoaded: false,
+              ));
 
     _cachedDetail = detail;
     _cachedProfileRepo = ref.read(userProfileRepositoryProvider);
     _cachedUid = currentUid;
+    if (currentUid != null && currentUid.isNotEmpty) {
+      _bindWatchPlayback(_cachedProfileRepo!, currentUid, detail.id);
+    }
 
     if (detail.episodes.isNotEmpty) {
       final matching = detail.episodes
@@ -610,7 +603,8 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
           .firstOrNull;
       if (matching != null &&
           matching.episodeId.trim().isNotEmpty &&
-          _currentEpisodeId == '${widget.args.animeId}-ep-$_currentEpisodeNumber') {
+          _currentEpisodeId ==
+              '${widget.args.animeId}-ep-$_currentEpisodeNumber') {
         _currentEpisodeId = matching.episodeId.trim();
       }
     }
@@ -719,8 +713,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final rawPortraitStageHeight = (screenWidth * 9 / 16) + topInset;
     // Clamp stage height during the 1-frame rotation transition back from landscape.
-    final maxSafeStageHeight =
-        (screenHeight * 0.54).clamp(112.0, screenHeight);
+    final maxSafeStageHeight = (screenHeight * 0.54).clamp(112.0, screenHeight);
     final portraitStageHeight = rawPortraitStageHeight > maxSafeStageHeight
         ? maxSafeStageHeight
         : rawPortraitStageHeight;
@@ -788,8 +781,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
                       ),
                       Expanded(
                         child: Opacity(
-                          opacity:
-                              (1.0 - dragProgress * 0.55).clamp(0.35, 1.0),
+                          opacity: (1.0 - dragProgress * 0.55).clamp(0.35, 1.0),
                           child: _buildPortraitScrollBody(
                             detail: detail,
                             streamAsync: streamAsync,
@@ -818,8 +810,9 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
                             ),
                             decoration: BoxDecoration(
                               color: readyForPip
-                                  ? OmnimeColors.primaryBlue
-                                      .withValues(alpha: 0.92)
+                                  ? OmnimeColors.primaryBlue.withValues(
+                                      alpha: 0.92,
+                                    )
                                   : const Color(0xD9101420),
                               borderRadius: BorderRadius.circular(9999),
                               border: Border.all(

@@ -79,6 +79,15 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isLegacyWatchWriter(uid) {
+      return isOwner(uid) && !exists(/databases/$(database)/documents/watch_store_cutovers/$(uid));
+    }
+
+    match /watch_store_cutovers/{uid} {
+      allow get: if isOwner(uid);
+      allow list, write: if false;
+    }
+
     // Verify uid field matches the authenticated user on create
     function uidUnchanged(userId) {
       return ('uid' in request.resource.data) &&
@@ -407,46 +416,76 @@ service cloud.firestore {
 
       allow delete: if false;
 
+      match /watch_history_state/clear {
+        function validHistoryState() {
+          let data = request.resource.data;
+          return data.keys().hasOnly(['generation', 'clearing', 'clearedAt']) &&
+                 data.generation is int && data.clearing is bool &&
+                 data.clearedAt is timestamp;
+        }
+
+        allow get: if isOwner(uid);
+        allow create: if isLegacyWatchWriter(uid) && validHistoryState() &&
+                         request.resource.data.generation == 1 &&
+                         request.resource.data.clearing == true &&
+                         isServerTimestamp(request.resource.data.clearedAt);
+        allow update: if isLegacyWatchWriter(uid) && validHistoryState() && (
+          (request.resource.data.generation == resource.data.generation + 1 &&
+           request.resource.data.clearing == true &&
+           isServerTimestamp(request.resource.data.clearedAt)) ||
+          (request.resource.data.generation == resource.data.generation &&
+           request.resource.data.clearing == false &&
+           request.resource.data.clearedAt == resource.data.clearedAt)
+        );
+      }
+
+      match /watch_completion_receipts/{operationId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && operationId.matches('^[a-f0-9]{32}$') &&
+                        request.resource.data.keys().hasOnly(['createdAt']) &&
+                        request.resource.data.createdAt == request.time;
+      }
+
       // Bookmarked / Saved Anime
       match /saved/{animeId} {
         allow read: if isOwner(uid);
 
-        allow create: if isOwner(uid) &&
+        allow create: if isLegacyWatchWriter(uid) &&
                          isValidSavedAnime(request.resource.data, animeId);
 
-        allow update: if isOwner(uid) &&
+        allow update: if isLegacyWatchWriter(uid) &&
                          areImmutableFieldsUnchanged(['id']) &&
                          isValidSavedAnime(request.resource.data, animeId);
 
-        allow delete: if isOwner(uid);
+        allow delete: if isLegacyWatchWriter(uid);
       }
 
       // Continue-Watching In-Progress Items
       match /watch_progress/{animeId} {
         allow read: if isOwner(uid);
 
-        allow create: if isOwner(uid) &&
+        allow create: if isLegacyWatchWriter(uid) &&
                          isValidWatchProgress(request.resource.data, animeId);
 
-        allow update: if isOwner(uid) &&
+        allow update: if isLegacyWatchWriter(uid) &&
                          areImmutableFieldsUnchanged(['animeId']) &&
                          isValidWatchProgress(request.resource.data, animeId);
 
-        allow delete: if isOwner(uid);
+        allow delete: if isLegacyWatchWriter(uid);
       }
 
       // Completed Watch History Entries
       match /watch_history/{entryId} {
         allow read: if isOwner(uid);
 
-        allow create: if isOwner(uid) &&
+        allow create: if isLegacyWatchWriter(uid) &&
                          isValidWatchHistory(request.resource.data, entryId);
 
-        allow update: if isOwner(uid) &&
+        allow update: if isLegacyWatchWriter(uid) &&
                          areImmutableFieldsUnchanged(['animeId', 'episodeNumber']) &&
                          isValidWatchHistory(request.resource.data, entryId);
 
-        allow delete: if isOwner(uid);
+        allow delete: if isLegacyWatchWriter(uid);
       }
     }
 

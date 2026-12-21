@@ -9,6 +9,19 @@ import '../models/user_profile_models.dart';
 
 typedef FirebaseIdTokenProvider = Future<String?> Function({bool forceRefresh});
 
+class WatchMigrationState {
+  WatchMigrationState(Map<String, dynamic> data)
+    : status = data['status'] as String,
+      cursors = (data['cursors'] as Map).cast<String, String?>(),
+      finished = (data['finished'] as List).cast<String>().toSet();
+
+  final String status;
+  final Map<String, String?> cursors;
+  final Set<String> finished;
+
+  bool get isReady => status == 'ready';
+}
+
 /// Lightweight PostgREST client for high-frequency user watch data
 /// (`saved_anime`, `watch_progress`, `watch_history`) stored in Supabase
 /// Postgres and authenticated with Firebase Auth ID Tokens (Supabase
@@ -24,17 +37,18 @@ class SupabaseWatchStore {
     required String anonKey,
     Dio? dio,
     FirebaseIdTokenProvider? tokenProvider,
-  })  : _baseUrl = _normalizeHttpsBaseUrl(baseUrl),
-        _anonKey = anonKey.trim(),
-        _dio = dio ??
-            Dio(
-              BaseOptions(
-                connectTimeout: const Duration(seconds: 10),
-                receiveTimeout: const Duration(seconds: 15),
-                validateStatus: (status) => status != null && status < 600,
-              ),
-            ),
-        _tokenProvider = tokenProvider ?? _defaultFirebaseTokenProvider;
+  }) : _baseUrl = _normalizeHttpsBaseUrl(baseUrl),
+       _anonKey = anonKey.trim(),
+       _dio =
+           dio ??
+           Dio(
+             BaseOptions(
+               connectTimeout: const Duration(seconds: 10),
+               receiveTimeout: const Duration(seconds: 15),
+               validateStatus: (status) => status != null && status < 600,
+             ),
+           ),
+       _tokenProvider = tokenProvider ?? _defaultFirebaseTokenProvider;
 
   static const String _envUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
@@ -56,25 +70,22 @@ class SupabaseWatchStore {
 
   final Map<String, List<WatchProgressEntry>> _progressCache =
       <String, List<WatchProgressEntry>>{};
+  final _progressGeneration = <String, Object>{};
   final Map<String, StreamController<List<WatchProgressEntry>>>
-      _progressControllers =
-      <String, StreamController<List<WatchProgressEntry>>>{};
+  _progressControllers = <String, StreamController<List<WatchProgressEntry>>>{};
 
+  final _historyClearMarkers = <String, Object>{};
   final Map<String, List<WatchHistoryEntry>> _historyCache =
       <String, List<WatchHistoryEntry>>{};
   final Map<String, StreamController<List<WatchHistoryEntry>>>
-      _historyControllers =
-      <String, StreamController<List<WatchHistoryEntry>>>{};
+  _historyControllers = <String, StreamController<List<WatchHistoryEntry>>>{};
 
   bool get isConfigured => _baseUrl.isNotEmpty && _anonKey.isNotEmpty;
 
   /// Creates a store from `--dart-define=SUPABASE_URL=...` and
   /// `--dart-define=SUPABASE_ANON_KEY=...`, or returns `null` if unconfigured.
   static SupabaseWatchStore? fromEnvironment() {
-    final store = SupabaseWatchStore(
-      baseUrl: _envUrl,
-      anonKey: _envAnonKey,
-    );
+    final store = SupabaseWatchStore(baseUrl: _envUrl, anonKey: _envAnonKey);
     return store.isConfigured ? store : null;
   }
 
@@ -137,7 +148,6 @@ class SupabaseWatchStore {
     String path, {
     Map<String, dynamic>? queryParameters,
     Object? data,
-    Map<String, String>? extraHeaders,
   }) async {
     if (!isConfigured) return null;
     for (var attempt = 0; attempt < 2; attempt++) {
@@ -148,7 +158,6 @@ class SupabaseWatchStore {
         'Authorization': 'Bearer ${token.trim()}',
         'Accept': 'application/json',
         if (data != null) 'Content-Type': 'application/json',
-        ...?extraHeaders,
       };
       final response = await _dio.request<dynamic>(
         '$_baseUrl/rest/v1/$path',
@@ -222,16 +231,15 @@ class SupabaseWatchStore {
       if (cached != null) {
         sink.add(cached);
       }
-      final sub = ctrl.stream.listen(
-        sink.add,
-        onError: (_) {},
-      );
+      final sub = ctrl.stream.listen(sink.add, onError: (_) {});
       unawaited(
-        refreshSavedAnime(uid).then((list) {
-          if (cached == null && !sink.isClosed) {
-            sink.add(list);
-          }
-        }).catchError((Object _) {}),
+        refreshSavedAnime(uid)
+            .then((list) {
+              if (cached == null && !sink.isClosed) {
+                sink.add(list);
+              }
+            })
+            .catchError((Object _) {}),
       );
       sink.onCancel = sub.cancel;
     });
@@ -243,8 +251,20 @@ class SupabaseWatchStore {
     required String docId,
   }) async {
     if (docId.isEmpty) return false;
-    final existing = _savedCache[uid] ?? await refreshSavedAnime(uid);
-    final alreadySaved = existing.any((e) => e.id == docId);
+    final lookup = await _request(
+      'GET',
+      'saved_anime',
+      queryParameters: {
+        'select': 'anime_id',
+        'user_id': 'eq.$uid',
+        'anime_id': 'eq.$docId',
+        'limit': '1',
+      },
+    );
+    if (!_isOk(lookup) || lookup!.data is! List) {
+      throw StateError('Could not read saved anime (${lookup?.statusCode})');
+    }
+    final alreadySaved = (lookup.data as List).isNotEmpty;
     if (alreadySaved) {
       await removeSavedAnime(uid, docId);
       return false;
@@ -265,70 +285,49 @@ class SupabaseWatchStore {
       savedAt: now.toLocal(),
     );
 
+    await _setBookmark(uid, docId, _savedRow(entry));
+    final existing = _savedCache[uid] ?? const <SavedAnimeEntry>[];
+    _emitSaved(uid, [entry, ...existing.where((e) => e.id != docId)]);
+    return true;
+  }
+
+  Future<void> _setBookmark(
+    String uid,
+    String docId,
+    Map<String, dynamic>? entry,
+  ) async {
     final res = await _request(
       'POST',
-      'saved_anime',
-      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,anime_id'},
-      extraHeaders: const <String, String>{
-        'Prefer': 'resolution=merge-duplicates,return=minimal',
-      },
-      data: <String, dynamic>{
-        'user_id': uid,
-        'anime_id': entry.id,
-        'title': entry.title,
-        'poster_url': entry.posterUrl,
-        'type': entry.type,
-        'status': entry.status,
-        'rating': entry.rating,
-        'genres': entry.genres,
-        'views': entry.views,
-        'current_episode': entry.currentEpisode,
-        'saved_at': now.toIso8601String(),
-      },
+      'rpc/set_watch_bookmark',
+      data: {'p_uid': uid, 'p_anime_id': docId, 'p_entry': entry},
     );
     if (!_isOk(res)) {
-      throw StateError('Supabase saved_anime upsert failed (${res?.statusCode})');
+      throw StateError('Supabase bookmark write failed (${res?.statusCode})');
     }
-
-    final next = <SavedAnimeEntry>[
-      entry,
-      ...existing.where((e) => e.id != docId),
-    ];
-    _emitSaved(uid, next);
-    return true;
   }
 
   Future<void> removeSavedAnime(String uid, String docId) async {
     if (docId.isEmpty) return;
+    await _setBookmark(uid, docId, null);
+    final cached = _savedCache[uid];
+    if (cached != null) {
+      _emitSaved(uid, cached.where((entry) => entry.id != docId).toList());
+    }
+  }
+
+  Future<void> _clearCollection(String uid, String collection) async {
     final res = await _request(
-      'DELETE',
-      'saved_anime',
-      queryParameters: <String, dynamic>{
-        'user_id': 'eq.$uid',
-        'anime_id': 'eq.$docId',
-      },
+      'POST',
+      'rpc/clear_watch_collection',
+      data: {'p_uid': uid, 'p_collection': collection},
     );
     if (!_isOk(res)) {
-      throw StateError('Supabase saved_anime delete failed (${res?.statusCode})');
-    }
-    final existing = _savedCache[uid];
-    if (existing != null) {
-      _emitSaved(
-        uid,
-        existing.where((e) => e.id != docId).toList(growable: false),
-      );
+      throw StateError('Supabase watch clear failed (${res?.statusCode})');
     }
   }
 
   Future<void> clearSavedAnime(String uid) async {
-    final res = await _request(
-      'DELETE',
-      'saved_anime',
-      queryParameters: <String, dynamic>{'user_id': 'eq.$uid'},
-    );
-    if (!_isOk(res)) {
-      throw StateError('Supabase saved_anime clear failed (${res?.statusCode})');
-    }
+    await _clearCollection(uid, 'saved');
     _emitSaved(uid, const <SavedAnimeEntry>[]);
   }
 
@@ -338,17 +337,18 @@ class SupabaseWatchStore {
 
   StreamController<List<WatchProgressEntry>> _progressControllerFor(
     String uid,
-  ) =>
-      _progressControllers.putIfAbsent(
-        uid,
-        () => StreamController<List<WatchProgressEntry>>.broadcast(),
-      );
+  ) => _progressControllers.putIfAbsent(
+    uid,
+    () => StreamController<List<WatchProgressEntry>>.broadcast(),
+  );
 
   void _emitProgress(String uid, List<WatchProgressEntry> items) {
+    _progressGeneration[uid] = Object();
     final sorted = List<WatchProgressEntry>.from(items)
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final bounded =
-        sorted.take(maxContinueWatchingItems).toList(growable: false);
+    final bounded = sorted
+        .take(maxContinueWatchingItems)
+        .toList(growable: false);
     _progressCache[uid] = bounded;
     final ctrl = _progressControllers[uid];
     if (ctrl != null && !ctrl.isClosed) {
@@ -357,18 +357,22 @@ class SupabaseWatchStore {
   }
 
   Future<List<WatchProgressEntry>> refreshContinueWatching(String uid) async {
+    final generation = _progressGeneration[uid];
     final res = await _request(
       'GET',
       'watch_progress',
       queryParameters: <String, dynamic>{
         'select':
-            'anime_id,title,poster_url,banner_url,episode_number,episode_label,position_seconds,duration_seconds,updated_at',
+            'anime_id,title,poster_url,banner_url,episode_number,episode_label,position_seconds,duration_seconds,updated_at,revision',
         'user_id': 'eq.$uid',
+        'is_active': 'eq.true',
         'order': 'updated_at.desc',
         'limit': '$maxContinueWatchingItems',
       },
     );
-    if (!_isOk(res) || res!.data is! List) {
+    if (generation != _progressGeneration[uid] ||
+        !_isOk(res) ||
+        res!.data is! List) {
       return _progressCache[uid] ?? const <WatchProgressEntry>[];
     }
     final list = (res.data as List<dynamic>)
@@ -387,133 +391,95 @@ class SupabaseWatchStore {
       if (cached != null) {
         sink.add(cached);
       }
-      final sub = ctrl.stream.listen(
-        sink.add,
-        onError: (_) {},
-      );
+      final sub = ctrl.stream.listen(sink.add, onError: (_) {});
       unawaited(
-        refreshContinueWatching(uid).then((list) {
-          if (cached == null && !sink.isClosed) {
-            sink.add(list);
-          }
-        }).catchError((Object _) {}),
+        refreshContinueWatching(uid)
+            .then((list) {
+              if (cached == null && !sink.isClosed) {
+                sink.add(list);
+              }
+            })
+            .catchError((Object _) {}),
       );
       sink.onCancel = sub.cancel;
     });
   }
 
-  Future<void> saveWatchProgress({
+  Future<({int revision, int generation})> readPlaybackState(
+    String uid,
+    String docId,
+  ) async {
+    final response = await _request(
+      'POST',
+      'rpc/watch_playback_state',
+      data: {'p_uid': uid, 'p_anime_id': docId},
+    );
+    if (!_isOk(response) || response!.data is! Map) {
+      throw StateError(
+        'Could not read watch playback state (${response?.statusCode})',
+      );
+    }
+    final state = response.data as Map;
+    return (
+      revision: state['revision'] as int,
+      generation: state['history_generation'] as int,
+    );
+  }
+
+  Future<int?> saveWatchProgress({
     required String uid,
     required String docId,
     required WatchProgressEntry entry,
+    required int expectedRevision,
+    required int historyGeneration,
+    String? playbackId,
+    String? previousPlaybackId,
   }) async {
-    if (docId.isEmpty) return;
-    final now = DateTime.now().toUtc();
-    final safeDuration = entry.durationSeconds.clamp(1, 86400);
-    final safePosition = entry.positionSeconds.clamp(0, safeDuration);
-    final safeEp = entry.episodeNumber.clamp(0, 100000);
-    final normalized = WatchProgressEntry(
-      animeId: docId,
-      title: _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
-      posterUrl: sanitizeHttpsUrl(entry.posterUrl),
-      bannerUrl: sanitizeHttpsUrl(entry.bannerUrl),
-      episodeNumber: safeEp,
-      episodeLabel: _clampRequiredText(
-        entry.episodeLabel,
-        100,
-        safeEp > 0 ? 'EP $safeEp' : 'Movie',
-      ),
-      positionSeconds: safePosition,
-      durationSeconds: safeDuration,
-      updatedAt: now.toLocal(),
-    );
-
+    if (docId.isEmpty) return null;
+    final observed = _progressGeneration[uid];
     final res = await _request(
       'POST',
-      'watch_progress',
-      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,anime_id'},
-      extraHeaders: const <String, String>{
-        'Prefer': 'resolution=merge-duplicates,return=minimal',
-      },
-      data: <String, dynamic>{
-        'user_id': uid,
-        'anime_id': normalized.animeId,
-        'title': normalized.title,
-        'poster_url': normalized.posterUrl,
-        'banner_url': normalized.bannerUrl,
-        'episode_number': normalized.episodeNumber,
-        'episode_label': normalized.episodeLabel,
-        'position_seconds': normalized.positionSeconds,
-        'duration_seconds': normalized.durationSeconds,
-        'updated_at': now.toIso8601String(),
+      'rpc/save_watch_checkpoint',
+      data: {
+        'p_uid': uid,
+        'p_expected_revision': expectedRevision,
+        'p_entry': {
+          ..._progressRow(entry),
+          'anime_id': docId,
+          'history_generation': historyGeneration,
+          'playback_id': ?playbackId,
+          'previous_playback_id': ?previousPlaybackId,
+        },
       },
     );
     if (!_isOk(res)) {
-      throw StateError(
-        'Supabase watch_progress upsert failed (${res?.statusCode})',
-      );
+      throw StateError('Supabase watch checkpoint failed (${res?.statusCode})');
     }
-
-    final existing = _progressCache[uid] ?? const <WatchProgressEntry>[];
-    final next = <WatchProgressEntry>[
-      normalized,
-      ...existing.where((e) => e.animeId != docId),
-    ];
-    _emitProgress(uid, next);
-    unawaited(_pruneExcessContinueWatching(uid));
-  }
-
-  Future<void> _pruneExcessContinueWatching(String uid) async {
-    try {
-      final res = await _request(
-        'GET',
-        'watch_progress',
-        queryParameters: <String, dynamic>{
-          'select': 'anime_id',
-          'user_id': 'eq.$uid',
-          'order': 'updated_at.desc',
-          'offset': '$maxContinueWatchingItems',
-          'limit': '50',
-        },
-      );
-      if (!_isOk(res) || res!.data is! List) return;
-      final staleIds = (res.data as List<dynamic>)
-          .whereType<Map<String, dynamic>>()
-          .map((row) => (row['anime_id'] as String?)?.trim() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toList(growable: false);
-      for (final staleId in staleIds) {
-        await _request(
-          'DELETE',
-          'watch_progress',
-          queryParameters: <String, dynamic>{
-            'user_id': 'eq.$uid',
-            'anime_id': 'eq.$staleId',
-          },
-        );
-      }
-    } catch (_) {
-      // Best-effort pruning; query already limits to 10 items.
+    if (res!.data == null) {
+      await refreshContinueWatching(uid);
+      return null;
     }
-  }
-
-  Future<void> deleteWatchProgress(String uid, String docId) async {
-    if (docId.isEmpty) return;
-    await _request(
-      'DELETE',
-      'watch_progress',
-      queryParameters: <String, dynamic>{
-        'user_id': 'eq.$uid',
-        'anime_id': 'eq.$docId',
-      },
+    final saved = WatchProgressEntry.fromSupabaseJson(
+      Map<String, dynamic>.from(res.data as Map),
     );
-    final existing = _progressCache[uid];
-    if (existing != null) {
-      _emitProgress(
-        uid,
-        existing.where((e) => e.animeId != docId).toList(growable: false),
+    if (_progressGeneration[uid] != observed) {
+      unawaited(
+        refreshContinueWatching(uid).then<void>((_) {}, onError: (Object _) {}),
       );
+      return saved.revision;
     }
+    final current = _progressCache[uid] ?? const <WatchProgressEntry>[];
+    if (current.any(
+      (row) =>
+          row.animeId == docId && (row.revision ?? 0) > (saved.revision ?? 0),
+    )) {
+      return saved.revision;
+    }
+    _emitProgress(uid, [
+      saved,
+      ...current.where((row) => row.animeId != docId),
+    ]);
+    return saved.revision;
   }
 
   // ---------------------------------------------------------------------------
@@ -538,6 +504,7 @@ class SupabaseWatchStore {
   }
 
   Future<List<WatchHistoryEntry>> refreshWatchHistory(String uid) async {
+    final clearMarker = _historyClearMarkers[uid];
     final res = await _request(
       'GET',
       'watch_history',
@@ -557,6 +524,9 @@ class SupabaseWatchStore {
         .map(WatchHistoryEntry.fromSupabaseJson)
         .where((e) => e.id.isNotEmpty)
         .toList(growable: false);
+    if (_historyClearMarkers[uid] != clearMarker) {
+      return _historyCache[uid] ?? const <WatchHistoryEntry>[];
+    }
     _emitHistory(uid, list);
     return list;
   }
@@ -568,38 +538,42 @@ class SupabaseWatchStore {
       if (cached != null) {
         sink.add(cached);
       }
-      final sub = ctrl.stream.listen(
-        sink.add,
-        onError: (_) {},
-      );
+      final sub = ctrl.stream.listen(sink.add, onError: (_) {});
       unawaited(
-        refreshWatchHistory(uid).then((list) {
-          if (cached == null && !sink.isClosed) {
-            sink.add(list);
-          }
-        }).catchError((Object _) {}),
+        refreshWatchHistory(uid)
+            .then((list) {
+              if (cached == null && !sink.isClosed) {
+                sink.add(list);
+              }
+            })
+            .catchError((Object _) {}),
       );
       sink.onCancel = sub.cancel;
     });
   }
 
-  Future<void> recordCompletedEpisode({
+  Future<bool> recordCompletedEpisode({
     required String uid,
     required String docId,
     required String title,
     String? posterUrl,
     required int episodeNumber,
     required String episodeLabel,
-    int watchedMinutes = 24,
-    bool deleteActiveProgress = true,
+    required int watchedMinutes,
+    required String operationId,
+    required DateTime completedAt,
+    required int? progressRevision,
+    required int historyGeneration,
   }) async {
-    if (docId.isEmpty) return;
-    final now = DateTime.now().toUtc();
+    if (docId.isEmpty) return false;
+    final clearMarker = _historyClearMarkers[uid];
+    final now = completedAt.toUtc();
     final safeEp = episodeNumber.clamp(0, 100000);
     final safeMinutes = watchedMinutes.clamp(0, 1440);
     final rawEntryId = '${docId}_ep_$safeEp';
-    final entryId =
-        rawEntryId.length > 200 ? rawEntryId.substring(0, 200) : rawEntryId;
+    final entryId = rawEntryId.length > 200
+        ? rawEntryId.substring(0, 200)
+        : rawEntryId;
 
     final entry = WatchHistoryEntry(
       id: entryId,
@@ -618,195 +592,161 @@ class SupabaseWatchStore {
 
     final res = await _request(
       'POST',
-      'watch_history',
-      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,entry_id'},
-      extraHeaders: const <String, String>{
-        'Prefer': 'resolution=merge-duplicates,return=minimal',
-      },
-      data: <String, dynamic>{
-        'user_id': uid,
-        'entry_id': entry.id,
-        'anime_id': entry.animeId,
-        'title': entry.title,
-        'poster_url': entry.posterUrl,
-        'episode_number': entry.episodeNumber,
-        'episode_label': entry.episodeLabel,
-        'watched_minutes': entry.watchedMinutes,
-        'watched_at': now.toIso8601String(),
+      'rpc/complete_watch_episode',
+      data: {
+        'p_uid': uid,
+        'p_operation_id': operationId,
+        'p_expected_revision': progressRevision,
+        'p_entry': <String, dynamic>{
+          'entry_id': entry.id,
+          'anime_id': entry.animeId,
+          'title': entry.title,
+          'poster_url': entry.posterUrl,
+          'episode_number': entry.episodeNumber,
+          'episode_label': entry.episodeLabel,
+          'watched_minutes': entry.watchedMinutes,
+          'watched_at': now.toIso8601String(),
+          'history_generation': historyGeneration,
+        },
       },
     );
-    if (!_isOk(res)) {
+    if (!_isOk(res) ||
+        res!.data is! Map ||
+        (res.data as Map)['applied'] is! bool) {
       throw StateError(
-        'Supabase watch_history upsert failed (${res?.statusCode})',
+        'Supabase episode completion failed (${res?.statusCode})',
       );
     }
+    final result = res.data as Map;
+    if (result['applied'] == false) {
+      unawaited(
+        refreshWatchHistory(uid).then<void>((_) {}, onError: (Object _) {}),
+      );
+      return false;
+    }
+    if (_historyClearMarkers[uid] != clearMarker) return true;
 
     final existing = _historyCache[uid] ?? const <WatchHistoryEntry>[];
-    final next = <WatchHistoryEntry>[
-      entry,
-      ...existing.where((e) => e.id != entryId),
-    ];
-    _emitHistory(uid, next);
-
-    if (deleteActiveProgress) {
-      await deleteWatchProgress(uid, docId);
+    if (!existing.any(
+      (row) => row.id == entryId && row.watchedAt.isAfter(entry.watchedAt),
+    )) {
+      _emitHistory(uid, [entry, ...existing.where((row) => row.id != entryId)]);
     }
+    final retired = (result['retired_revision'] as num?)?.toInt();
+    if (retired != null) {
+      final progress = _progressCache[uid] ?? const <WatchProgressEntry>[];
+      _emitProgress(
+        uid,
+        progress
+            .where((row) => row.animeId != docId || row.revision != retired)
+            .toList(),
+      );
+    }
+    return true;
   }
 
   Future<void> clearWatchHistory(String uid) async {
-    final pRes = await _request(
-      'DELETE',
-      'watch_progress',
-      queryParameters: <String, dynamic>{'user_id': 'eq.$uid'},
-    );
-    final hRes = await _request(
-      'DELETE',
-      'watch_history',
-      queryParameters: <String, dynamic>{'user_id': 'eq.$uid'},
-    );
-    if (!_isOk(pRes) || !_isOk(hRes)) {
-      throw StateError(
-        'Supabase clearWatchHistory failed (${pRes?.statusCode}/${hRes?.statusCode})',
-      );
-    }
+    await _clearCollection(uid, 'history');
+    _historyClearMarkers[uid] = Object();
     _emitProgress(uid, const <WatchProgressEntry>[]);
     _emitHistory(uid, const <WatchHistoryEntry>[]);
   }
 
-  // ---------------------------------------------------------------------------
-  // One-Time Firestore -> Supabase Batch Importers (ignore-duplicates)
-  // ---------------------------------------------------------------------------
-
-  Future<void> importSavedAnime(
-    String uid,
-    List<SavedAnimeEntry> entries,
-  ) async {
-    if (!isConfigured || entries.isEmpty) return;
-    final rows = entries
-        .where((e) => e.id.trim().isNotEmpty)
-        .take(maxSavedAnimeItems)
-        .map((e) => <String, dynamic>{
-              'user_id': uid,
-              'anime_id': _clampRequiredText(e.id, 200, 'item'),
-              'title': _clampRequiredText(e.title, 300, 'Tanpa Judul'),
-              'poster_url': sanitizeHttpsUrl(e.posterUrl),
-              'type': _clampRequiredText(e.type, 50, 'TV'),
-              'status': _clampRequiredText(e.status, 50, 'Ongoing'),
-              'rating': _clampNullableText(e.rating, 20),
-              'genres': _sanitizeGenres(e.genres),
-              'views': e.views.clamp(0, 2000000000),
-              'current_episode': e.currentEpisode?.clamp(0, 100000),
-              'saved_at': e.savedAt.toUtc().toIso8601String(),
-            })
-        .toList(growable: false);
-    if (rows.isEmpty) return;
+  Future<WatchMigrationState> readMigration(String uid) async {
     final res = await _request(
       'POST',
-      'saved_anime',
-      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,anime_id'},
-      extraHeaders: const <String, String>{
-        'Prefer': 'resolution=ignore-duplicates,return=minimal',
-      },
-      data: rows,
+      'rpc/watch_migration_state',
+      data: {'p_uid': uid},
     );
-    if (!_isOk(res)) {
-      throw StateError(
-        'Supabase saved_anime import failed (${res?.statusCode})',
-      );
-    }
-    await refreshSavedAnime(uid);
+    return _migrationResponse(res);
   }
 
-  Future<void> importWatchProgress(
-    String uid,
-    List<WatchProgressEntry> entries,
-  ) async {
-    if (!isConfigured || entries.isEmpty) return;
-    final rows = entries
-        .where((e) => e.animeId.trim().isNotEmpty)
-        .take(maxContinueWatchingItems)
-        .map((e) {
-          final safeDuration = e.durationSeconds.clamp(1, 86400);
-          final safePosition = e.positionSeconds.clamp(0, safeDuration);
-          final safeEp = e.episodeNumber.clamp(0, 100000);
-          return <String, dynamic>{
-            'user_id': uid,
-            'anime_id': _clampRequiredText(e.animeId, 200, 'item'),
-            'title': _clampRequiredText(e.title, 300, 'Tanpa Judul'),
-            'poster_url': sanitizeHttpsUrl(e.posterUrl),
-            'banner_url': sanitizeHttpsUrl(e.bannerUrl),
-            'episode_number': safeEp,
-            'episode_label': _clampRequiredText(
-              e.episodeLabel,
-              100,
-              safeEp > 0 ? 'EP $safeEp' : 'Movie',
-            ),
-            'position_seconds': safePosition,
-            'duration_seconds': safeDuration,
-            'updated_at': e.updatedAt.toUtc().toIso8601String(),
-          };
-        })
-        .toList(growable: false);
-    if (rows.isEmpty) return;
-    final res = await _request(
-      'POST',
-      'watch_progress',
-      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,anime_id'},
-      extraHeaders: const <String, String>{
-        'Prefer': 'resolution=ignore-duplicates,return=minimal',
-      },
-      data: rows,
-    );
-    if (!_isOk(res)) {
-      throw StateError(
-        'Supabase watch_progress import failed (${res?.statusCode})',
-      );
+  WatchMigrationState _migrationResponse(Response<dynamic>? res) {
+    if (!_isOk(res) || res!.data is! Map) {
+      throw StateError('Watch migration is not available (${res?.statusCode})');
     }
-    await refreshContinueWatching(uid);
+    return WatchMigrationState(Map<String, dynamic>.from(res.data as Map));
   }
 
-  Future<void> importWatchHistory(
+  Future<WatchMigrationState> importPage(
     String uid,
-    List<WatchHistoryEntry> entries,
-  ) async {
-    if (!isConfigured || entries.isEmpty) return;
-    final rows = entries
-        .where((e) => e.id.trim().isNotEmpty && e.animeId.trim().isNotEmpty)
-        .take(maxWatchHistoryItems)
-        .map((e) {
-          final safeEp = e.episodeNumber.clamp(0, 100000);
-          return <String, dynamic>{
-            'user_id': uid,
-            'entry_id': _clampRequiredText(e.id, 200, 'entry'),
-            'anime_id': _clampRequiredText(e.animeId, 200, 'item'),
-            'title': _clampRequiredText(e.title, 300, 'Tanpa Judul'),
-            'poster_url': sanitizeHttpsUrl(e.posterUrl),
-            'episode_number': safeEp,
-            'episode_label': _clampRequiredText(
-              e.episodeLabel,
-              100,
-              safeEp > 0 ? 'Ep $safeEp' : 'Movie',
-            ),
-            'watched_minutes': e.watchedMinutes.clamp(0, 1440),
-            'watched_at': e.watchedAt.toUtc().toIso8601String(),
-          };
-        })
-        .toList(growable: false);
-    if (rows.isEmpty) return;
+    String collection, {
+    required String? cursor,
+    required String? nextCursor,
+    required bool done,
+    required List<Object> entries,
+  }) async {
+    final List<Map<String, dynamic>> rows = switch (collection) {
+      'saved' => entries.cast<SavedAnimeEntry>().map(_savedRow).toList(),
+      'watch_progress' =>
+        entries.cast<WatchProgressEntry>().map(_progressRow).toList(),
+      'watch_history' =>
+        entries.cast<WatchHistoryEntry>().map(_historyRow).toList(),
+      _ => throw ArgumentError.value(collection),
+    };
     final res = await _request(
       'POST',
-      'watch_history',
-      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,entry_id'},
-      extraHeaders: const <String, String>{
-        'Prefer': 'resolution=ignore-duplicates,return=minimal',
+      'rpc/import_watch_page',
+      data: {
+        'p_uid': uid,
+        'p_collection': collection,
+        'p_cursor': cursor,
+        'p_next_cursor': nextCursor,
+        'p_done': done,
+        'p_rows': rows,
       },
-      data: rows,
     );
-    if (!_isOk(res)) {
-      throw StateError(
-        'Supabase watch_history import failed (${res?.statusCode})',
-      );
-    }
-    await refreshWatchHistory(uid);
+    return _migrationResponse(res);
+  }
+
+  Map<String, dynamic> _savedRow(SavedAnimeEntry entry) => <String, dynamic>{
+    'anime_id': entry.id,
+    'title': _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+    'poster_url': sanitizeHttpsUrl(entry.posterUrl),
+    'type': _clampRequiredText(entry.type, 50, 'TV'),
+    'status': _clampRequiredText(entry.status, 50, 'Ongoing'),
+    'rating': _clampNullableText(entry.rating, 20),
+    'genres': _sanitizeGenres(entry.genres),
+    'views': entry.views.clamp(0, 2000000000),
+    'current_episode': entry.currentEpisode?.clamp(0, 100000),
+    'saved_at': entry.savedAt.toUtc().toIso8601String(),
+  };
+
+  Map<String, dynamic> _progressRow(WatchProgressEntry entry) {
+    final duration = entry.durationSeconds.clamp(1, 86400);
+    final episode = entry.episodeNumber.clamp(0, 100000);
+    return <String, dynamic>{
+      'anime_id': entry.animeId,
+      'title': _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+      'poster_url': sanitizeHttpsUrl(entry.posterUrl),
+      'banner_url': sanitizeHttpsUrl(entry.bannerUrl),
+      'episode_number': episode,
+      'episode_label': _clampRequiredText(
+        entry.episodeLabel,
+        100,
+        episode > 0 ? 'EP $episode' : 'Movie',
+      ),
+      'position_seconds': entry.positionSeconds.clamp(0, duration),
+      'duration_seconds': duration,
+      'updated_at': entry.updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
+  Map<String, dynamic> _historyRow(WatchHistoryEntry entry) {
+    final episode = entry.episodeNumber.clamp(0, 100000);
+    return <String, dynamic>{
+      'entry_id': entry.id,
+      'anime_id': entry.animeId,
+      'title': _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+      'poster_url': sanitizeHttpsUrl(entry.posterUrl),
+      'episode_number': episode,
+      'episode_label': _clampRequiredText(
+        entry.episodeLabel,
+        100,
+        episode > 0 ? 'EP $episode' : 'Movie',
+      ),
+      'watched_minutes': entry.watchedMinutes.clamp(0, 1440),
+      'watched_at': entry.watchedAt.toUtc().toIso8601String(),
+    };
   }
 }

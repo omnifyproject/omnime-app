@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omnime/core/auth/auth_service.dart';
+import 'package:omnime/core/data/firestore_watch_archive.dart';
+import 'package:omnime/core/data/supabase_watch_store.dart';
 import 'package:omnime/core/data/user_profile_repository.dart';
+import 'package:omnime/core/data/watch_completion_outbox.dart';
 import 'package:omnime/core/models/user_profile_models.dart';
 import 'package:omnime/features/profile/profile_view.dart';
 import 'package:omnime/features/profile/providers/profile_providers.dart';
@@ -53,6 +58,7 @@ class _ProfileRepository extends UserProfileRepository {
 class _Store extends Fake implements FirebaseFirestore {
   final user = _UserDocument();
   int attempts = 0;
+  bool loseNextAck = false;
 
   @override
   Future<T> runTransaction<T>(
@@ -65,7 +71,14 @@ class _Store extends Fake implements FirebaseFirestore {
       final tx = _Transaction(user);
       final result = await transactionHandler(tx);
       if (tx.readVersion != user.updates.length) continue;
-      await user.update(tx.pending);
+      for (final write in tx.writes) {
+        write();
+      }
+      if (tx.pending case final patch?) await user.update(patch);
+      if (loseNextAck) {
+        loseNextAck = false;
+        throw StateError('Commit acknowledgment lost');
+      }
       return result;
     }
     throw StateError('Transaction failed to commit');
@@ -76,22 +89,34 @@ class _Store extends Fake implements FirebaseFirestore {
 
   @override
   CollectionReference<_Data> collection(String path) {
-    expect(path, 'users');
-    return _Collection(user);
+    expect(path, anyOf('users', 'watch_store_cutovers'));
+    return _Collection(user, path);
   }
 }
 
 class _Transaction extends Fake implements Transaction {
-  _Transaction(this.user);
+  _Transaction(this.user) : readVersion = user.updates.length;
   final _UserDocument user;
-  late final int readVersion;
-  late final Map<Object, Object?> pending;
+  int readVersion;
+  Map<Object, Object?>? pending;
+  final writes = <void Function()>[];
 
   @override
   Future<DocumentSnapshot<T>> get<T>(DocumentReference<T> doc) {
-    expect(doc, same(user));
-    readVersion = user.updates.length;
+    if (identical(doc, user)) readVersion = user.updates.length;
     return doc.get();
+  }
+
+  @override
+  Transaction set<T>(DocumentReference<T> doc, T data, [SetOptions? options]) {
+    writes.add(() => (doc as _PlaybackDocument).applySet(data as _Data));
+    return this;
+  }
+
+  @override
+  Transaction delete(DocumentReference<Object?> doc) {
+    writes.add(() => (doc as _PlaybackDocument).applyDelete());
+    return this;
   }
 
   @override
@@ -114,7 +139,7 @@ class _Collection extends Fake implements CollectionReference<_Data> {
 
   @override
   DocumentReference<_Data> doc([String? path]) {
-    if (this.path != 'users') return _PlaybackDocument(this.path, user);
+    if (this.path != 'users') return _PlaybackDocument(this.path, path!, user);
     expect(path, 'test-account');
     return user;
   }
@@ -126,12 +151,31 @@ class _Collection extends Fake implements CollectionReference<_Data> {
   Query<_Data> limit(int length) => this;
 
   @override
+  Query<_Data> where(
+    Object field, {
+    Object? isEqualTo,
+    Object? isNotEqualTo,
+    Object? isLessThan,
+    Object? isLessThanOrEqualTo,
+    Object? isGreaterThan,
+    Object? isGreaterThanOrEqualTo,
+    Object? arrayContains,
+    Iterable<Object?>? arrayContainsAny,
+    Iterable<Object?>? whereIn,
+    Iterable<Object?>? whereNotIn,
+    bool? isNull,
+  }) => this;
+
+  @override
+  Future<QuerySnapshot<_Data>> get([GetOptions? options]) async =>
+      _Snapshot(empty: true);
+
+  @override
   Stream<QuerySnapshot<_Data>> snapshots({
     bool includeMetadataChanges = false,
     ListenSource source = ListenSource.defaultSource,
   }) {
-    expect(path, 'watch_history');
-    return Stream.value(_Snapshot());
+    return Stream.value(_Snapshot(empty: path != 'watch_history'));
   }
 }
 
@@ -140,7 +184,9 @@ class _UserDocument extends Fake implements DocumentReference<_Data> {
   final stored = <String, dynamic>{};
   final updates = <Map<Object, Object?>>[];
   final writes = <String>[];
+  final playback = <(String, String), _Data>{};
   final reads = <Completer<void>>[];
+  final fences = StreamController<DocumentSnapshot<_Data>>.broadcast();
 
   @override
   Future<DocumentSnapshot<_Data>> get([GetOptions? options]) async {
@@ -160,26 +206,50 @@ class _UserDocument extends Fake implements DocumentReference<_Data> {
 
 // ignore: subtype_of_sealed_class
 class _PlaybackDocument extends Fake implements DocumentReference<_Data> {
-  _PlaybackDocument(this.path, this.user);
+  _PlaybackDocument(this.path, this.id, this.user);
   @override
   final String path;
+  @override
+  final String id;
   final _UserDocument user;
 
   @override
-  Future<void> set(_Data data, [SetOptions? options]) async {
-    user.writes.add('set $path');
+  Future<DocumentSnapshot<_Data>> get([GetOptions? options]) async =>
+      _ExistingUser(user.playback[(path, id)]);
+
+  @override
+  Stream<DocumentSnapshot<_Data>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) => user.fences.stream;
+
+  @override
+  Future<void> set(_Data data, [SetOptions? options]) async => applySet(data);
+
+  void applySet(_Data data) {
+    if (path != 'watch_completion_receipts') user.writes.add('set $path');
+    user.playback[(path, id)] = {
+      ...data,
+      if (path == 'watch_history_state' && data['clearedAt'] is FieldValue)
+        'clearedAt': Timestamp.fromDate(DateTime.utc(2026, 5, 1)),
+    };
+  }
+
+  void applyDelete() {
+    user.writes.add('delete $path');
+    user.playback.remove((path, id));
   }
 }
 
 class _Batch extends Fake implements WriteBatch {
   @override
   void set<T>(DocumentReference<T> doc, T data, [SetOptions? options]) {
-    (doc as _PlaybackDocument).user.writes.add('set ${doc.path}');
+    (doc as _PlaybackDocument).applySet(data as _Data);
   }
 
   @override
   void delete(DocumentReference<Object?> doc) {
-    (doc as _PlaybackDocument).user.writes.add('delete ${doc.path}');
+    (doc as _PlaybackDocument).applyDelete();
   }
 
   @override
@@ -194,21 +264,38 @@ class _Batch extends Fake implements WriteBatch {
 // ignore: subtype_of_sealed_class
 class _ExistingUser extends Fake implements DocumentSnapshot<_Data> {
   _ExistingUser(this.fields);
-  final _Data fields;
+  final _Data? fields;
 
   @override
-  _Data data() => fields;
+  _Data? data() => fields;
+  @override
+  SnapshotMetadata get metadata => _ServerMetadata();
 
   @override
-  bool get exists => true;
+  bool get exists => fields != null;
+}
+
+class _ServerMetadata extends Fake implements SnapshotMetadata {
+  @override
+  bool get hasPendingWrites => false;
+  @override
+  bool get isFromCache => false;
 }
 
 class _Snapshot extends Fake implements QuerySnapshot<_Data> {
+  _Snapshot({this.empty = false});
+  final bool empty;
+
   @override
-  List<QueryDocumentSnapshot<_Data>> get docs => [
-    _EpisodeDocument(episode(1, 1, 0)),
-    for (var i = 1; i <= 25; i++) _EpisodeDocument(episode(0, i, i)),
-  ];
+  SnapshotMetadata get metadata => _ServerMetadata();
+
+  @override
+  List<QueryDocumentSnapshot<_Data>> get docs => empty
+      ? []
+      : [
+          _EpisodeDocument(episode(1, 1, 0)),
+          for (var i = 1; i <= 25; i++) _EpisodeDocument(episode(0, i, i)),
+        ];
 }
 
 // ignore: subtype_of_sealed_class
@@ -290,6 +377,10 @@ void main() {
     final operation = completingFirst ? 'completion' : 'save';
     test('a delayed $operation cannot undo a newer write', () async {
       final store = _Store();
+      store.user.playback[('watch_progress', 'series')] = {
+        'episodeNumber': 1,
+        'updatedAt': Timestamp.fromDate(DateTime(2025)),
+      };
       final repo = UserProfileRepository(firestore: store);
       final gate = Completer<void>();
       store.user.reads.add(gate);
@@ -331,6 +422,272 @@ void main() {
       );
     });
   }
+
+  test(
+    'retry after Firestore commits without an acknowledgment does not count twice',
+    () async {
+      final tmp = await Directory.systemTemp.createTemp('omnime-receipt-test');
+      addTearDown(() => tmp.delete(recursive: true));
+      final db = _Store()..loseNextAck = true;
+      UserProfileRepository open() => UserProfileRepository(
+        firestore: db,
+        completionOutbox: WatchCompletionOutbox(rootDirectory: () async => tmp),
+      );
+      final repo = open();
+      await repo.recordCompletedEpisode(
+        uid: 'test-account',
+        animeId: 'series',
+        title: 'Series',
+        episodeNumber: 1,
+        episodeLabel: 'EP 1',
+        watchedMinutes: 2,
+        deferSync: true,
+      );
+      await repo.flushPendingCompletions('test-account');
+      expect(db.user.updates, hasLength(1));
+      await open().flushPendingCompletions('test-account');
+      expect(db.user.updates, hasLength(1));
+      expect(db.user.writes, ['set watch_history']);
+      expect(
+        await WatchCompletionOutbox(
+          rootDirectory: () async => tmp,
+        ).pending('test-account'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'an enrolled account never falls back to Firestore without Supabase config',
+    () async {
+      final store = _Store();
+      store.user.playback[('watch_store_cutovers', 'test-account')] = {
+        'enabled': true,
+      };
+      final repo = UserProfileRepository(firestore: store);
+      await expectLater(
+        repo.watchHistory('test-account').first,
+        throwsStateError,
+      );
+      await expectLater(
+        repo.clearWatchHistory('test-account'),
+        throwsStateError,
+      );
+      expect(store.user.writes, isEmpty);
+    },
+  );
+
+  test('migration imports a server row hidden by a local pending delete', () async {
+    const uid = 'test-account';
+    final firestore = _Store();
+    firestore.user.playback[('watch_store_cutovers', uid)] = {'enabled': true};
+    final finished = <String>[];
+    final imported = <Object?>[];
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          if (request.path.endsWith('/import_watch_page')) {
+            final page = request.data as Map;
+            imported.addAll(page['p_rows'] as List);
+            finished.add(page['p_collection'] as String);
+          }
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: request,
+              statusCode: 200,
+              data: request.method == 'GET'
+                  ? []
+                  : {
+                      'status': finished.length == 3 ? 'ready' : 'importing',
+                      'cursors': <String, String?>{},
+                      'finished': finished.toList(),
+                    },
+            ),
+          );
+        },
+      ),
+    );
+    final supabase = SupabaseWatchStore(
+      baseUrl: 'https://test.invalid',
+      anonKey: 'fixture-key',
+      tokenProvider: ({bool forceRefresh = false}) async => 'fixture-token',
+      dio: dio,
+    );
+    final read = Dio();
+    read.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          expect(request.uri.host, 'firestore.googleapis.com');
+          expect(request.headers['Authorization'], 'Bearer fixture-token');
+          expect(
+            request.uri.path,
+            '/v1/projects/demo-archive/databases/(default)/documents/users/test-account:runQuery',
+          );
+          final query = (request.data as Map)['structuredQuery'] as Map;
+          final collection = (query['from'] as List).single['collectionId'];
+          expect(
+            (query['orderBy'] as List).single['field']['fieldPath'],
+            '__name__',
+          );
+          handler.resolve(
+            Response<List<dynamic>>(
+              requestOptions: request,
+              statusCode: 200,
+              data: [
+                if (collection == 'saved')
+                  {
+                    'document': {
+                      'name':
+                          'projects/demo-archive/databases/(default)/documents/users/test-account/saved/server-bookmark',
+                      'fields': {
+                        'title': {'stringValue': 'Saved Title'},
+                        'savedAt': {'timestampValue': '2026-05-01T12:00:00Z'},
+                      },
+                    },
+                  },
+                {'readTime': '2026-05-02T12:00:00Z'},
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    final repo = UserProfileRepository(
+      firestore: firestore,
+      supabaseStore: supabase,
+      watchArchive: FirestoreWatchArchive(
+        projectId: 'demo-archive',
+        databaseId: '(default)',
+        tokenFor: (account) async {
+          expect(account, uid);
+          return 'fixture-token';
+        },
+        dio: read,
+      ),
+    );
+    await repo.watchHistory(uid).first;
+    expect(imported, contains(containsPair('anime_id', 'server-bookmark')));
+  });
+
+  test(
+    'open watch lists switch after the account cutover is confirmed',
+    () async {
+      const uid = 'test-account';
+      final firestore = _Store();
+      addTearDown(firestore.user.fences.close);
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              final Object data = switch (request.uri.path.split('/').last) {
+                'watch_migration_state' => {
+                  'status': 'ready',
+                  'cursors': <String, String?>{},
+                  'finished': <String>[],
+                },
+                'saved_anime' => [
+                  {'anime_id': 'new-saved'},
+                ],
+                'watch_progress' => [
+                  {'anime_id': 'new-progress', 'revision': 21},
+                ],
+                'watch_history' => [
+                  {'entry_id': 'new-history', 'anime_id': 'new-anime'},
+                ],
+                _ => throw StateError(
+                  'Unexpected request: ${request.uri.path}',
+                ),
+              };
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: data,
+                ),
+              );
+            },
+          ),
+        );
+      final repo = UserProfileRepository(
+        firestore: firestore,
+        supabaseStore: SupabaseWatchStore(
+          baseUrl: 'https://test.invalid',
+          anonKey: 'fixture-key',
+          dio: dio,
+          tokenProvider: ({bool forceRefresh = false}) async => 'fixture-token',
+        ),
+      );
+      final saved = StreamIterator(repo.watchSavedAnime(uid));
+      final progress = StreamIterator(repo.watchContinueWatching(uid));
+      final history = StreamIterator(repo.watchHistory(uid));
+      addTearDown(saved.cancel);
+      addTearDown(progress.cancel);
+      addTearDown(history.cancel);
+      expect(
+        await Future.wait([
+          saved.moveNext(),
+          progress.moveNext(),
+          history.moveNext(),
+        ]),
+        everyElement(isTrue),
+      );
+      expect(saved.current, isEmpty);
+      expect(progress.current, isEmpty);
+      expect(history.current, isNotEmpty);
+
+      firestore.user.playback[('watch_store_cutovers', uid)] = {
+        'enabled': true,
+      };
+      firestore.user.fences.add(_ExistingUser({'enabled': true}));
+      expect(
+        await Future.wait([
+          saved.moveNext(),
+          progress.moveNext(),
+          history.moveNext(),
+        ]).timeout(const Duration(seconds: 2)),
+        everyElement(isTrue),
+      );
+      expect(saved.current.single.id, 'new-saved');
+      expect(progress.current.single.animeId, 'new-progress');
+      expect(history.current.single.id, 'new-history');
+    },
+  );
+
+  test(
+    'cleared Firestore history does not reappear when another outbox replays',
+    () async {
+      const uid = 'test-account';
+      final folder = await Directory.systemTemp.createTemp(
+        'watch-history-generation-',
+      );
+      addTearDown(() => folder.delete(recursive: true));
+      final outbox = WatchCompletionOutbox(rootDirectory: () async => folder);
+      final firestore = _Store();
+      final clearingDevice = UserProfileRepository(firestore: firestore);
+      final offlineDevice = UserProfileRepository(
+        firestore: firestore,
+        completionOutbox: outbox,
+      );
+      await outbox.enqueue(
+        WatchCompletion(
+          uid: uid,
+          animeId: 'show',
+          title: 'Show',
+          posterUrl: null,
+          episode: 1,
+          label: 'EP 1',
+          minutes: 1,
+          completedAt: DateTime.utc(2026),
+          progressRevision: null,
+        ),
+      );
+      await clearingDevice.clearWatchHistory(uid);
+      await offlineDevice.flushPendingCompletions(uid);
+      expect(firestore.user.playback[('watch_history', 'show_ep_1')], isNull);
+      expect(await outbox.pending(uid), isEmpty);
+    },
+  );
 
   test('history keeps the older title behind 25 newer episodes', () async {
     final repo = UserProfileRepository(firestore: _Store());

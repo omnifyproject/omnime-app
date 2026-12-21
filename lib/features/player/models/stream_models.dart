@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:video_player/video_player.dart';
 
+import '../../../core/data/user_profile_repository.dart';
 import '../../../core/models/anime_detail_models.dart';
 import '../../../core/models/anime_models.dart';
 
@@ -10,8 +11,17 @@ import '../../../core/models/anime_models.dart';
 /// and 2-label public-suffix open redirects (e.g. `*.co.id`, `*.blogspot.com`).
 abstract final class StreamUrlSecurity {
   static const List<String> _disallowedPayloadExtensions = <String>[
-    '.apk', '.xapk', '.apkm', '.aab', '.exe', '.msi', '.bat', '.cmd', '.sh',
-    '.dmg', '.pkg',
+    '.apk',
+    '.xapk',
+    '.apkm',
+    '.aab',
+    '.exe',
+    '.msi',
+    '.bat',
+    '.cmd',
+    '.sh',
+    '.dmg',
+    '.pkg',
   ];
 
   static String _normalizeHost(String rawHost) {
@@ -55,15 +65,13 @@ abstract final class StreamUrlSecurity {
     if (b.length != 16) return true;
     final allZero = b.every((v) => v == 0);
     if (allZero) return true;
-    final isLoopback =
-        b.sublist(0, 15).every((v) => v == 0) && b[15] == 1;
+    final isLoopback = b.sublist(0, 15).every((v) => v == 0) && b[15] == 1;
     if (isLoopback) return true;
     if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) return true; // fe80::/10
     if ((b[0] & 0xFE) == 0xFC) return true; // fc00::/7 ULA
     if (b[0] == 0xFF) return true; // ff00::/8 multicast
-    final isV4Mapped = b.sublist(0, 10).every((v) => v == 0) &&
-        b[10] == 0xFF &&
-        b[11] == 0xFF;
+    final isV4Mapped =
+        b.sublist(0, 10).every((v) => v == 0) && b[10] == 0xFF && b[11] == 0xFF;
     if (isV4Mapped) {
       return _isDisallowedIpv4Bytes(b.sublist(12, 16));
     }
@@ -72,9 +80,7 @@ abstract final class StreamUrlSecurity {
 
   static bool isSafeExternalHost(String rawHost) {
     final host = _normalizeHost(rawHost);
-    if (host.isEmpty ||
-        host.contains(RegExp(r'\s')) ||
-        host.contains('@')) {
+    if (host.isEmpty || host.contains(RegExp(r'\s')) || host.contains('@')) {
       return false;
     }
     if (host == 'localhost' ||
@@ -131,10 +137,7 @@ abstract final class StreamUrlSecurity {
 /// Skip segment interval (OP / Intro or ED / Ending) parsed from
 /// `data.skip_times` returned by `GET /anime/episode?id=<episodeId>`.
 class SkipInterval {
-  const SkipInterval({
-    required this.startSeconds,
-    required this.endSeconds,
-  });
+  const SkipInterval({required this.startSeconds, required this.endSeconds});
 
   final int startSeconds;
   final int endSeconds;
@@ -345,17 +348,24 @@ class EpisodeStreamData {
     if (lower.isEmpty) return null;
     if (lower.contains('2160') || lower.contains('4k')) return '4K';
     if (lower.contains('1440') || lower.contains('2k')) return '1440p';
-    if (lower.contains('1080') || lower.contains('fhd') || lower.contains('full hd')) {
+    if (lower.contains('1080') ||
+        lower.contains('fhd') ||
+        lower.contains('full hd')) {
       return '1080p';
     }
     if (lower.contains('720') || lower == 'hd') return '720p';
     if (lower.contains('480') || lower == 'sd') return '480p';
     if (lower.contains('360')) return '360p';
     if (lower.contains('240')) return '240p';
-    if (lower.contains('auto') || lower.contains('hls') || lower.contains('default')) {
+    if (lower.contains('auto') ||
+        lower.contains('hls') ||
+        lower.contains('default')) {
       return 'Auto';
     }
-    final numeric = RegExp(r'(\d{3,4})p?', caseSensitive: false).firstMatch(lower);
+    final numeric = RegExp(
+      r'(\d{3,4})p?',
+      caseSensitive: false,
+    ).firstMatch(lower);
     if (numeric != null) return '${numeric.group(1)}p';
     return null;
   }
@@ -508,15 +518,16 @@ class EpisodeStreamData {
         for (final item in raw) {
           if (item is! Map) continue;
           final map = Map<String, dynamic>.from(item);
-          final kind = (map['skip_type'] ??
-                  map['skipType'] ??
-                  map['type'] ??
-                  map['kind'] ??
-                  map['label'] ??
-                  '')
-              .toString()
-              .toLowerCase()
-              .trim();
+          final kind =
+              (map['skip_type'] ??
+                      map['skipType'] ??
+                      map['type'] ??
+                      map['kind'] ??
+                      map['label'] ??
+                      '')
+                  .toString()
+                  .toLowerCase()
+                  .trim();
           final parsed = _parseSkipInterval(map);
           if (parsed == null) continue;
           if (kind == 'op' ||
@@ -534,12 +545,25 @@ class EpisodeStreamData {
         }
       } else if (raw is Map) {
         final map = Map<String, dynamic>.from(raw);
-        for (final key in const ['op', 'intro', 'opening', 'mixed_op', 'mixed-op']) {
+        for (final key in const [
+          'op',
+          'intro',
+          'opening',
+          'mixed_op',
+          'mixed-op',
+        ]) {
           if (map[key] != null) {
             intro ??= _parseSkipInterval(map[key]);
           }
         }
-        for (final key in const ['ed', 'outro', 'ending', 'credits', 'mixed_ed', 'mixed-ed']) {
+        for (final key in const [
+          'ed',
+          'outro',
+          'ending',
+          'credits',
+          'mixed_ed',
+          'mixed-ed',
+        ]) {
           if (map[key] != null) {
             ending ??= _parseSkipInterval(map[key]);
           }
@@ -556,7 +580,8 @@ class EpisodeStreamData {
     if (json['skipTimes'] != null) {
       inspectNode(json['skipTimes']);
     }
-    if (intro == null && (json['intro'] != null || json['skip_intro'] != null)) {
+    if (intro == null &&
+        (json['intro'] != null || json['skip_intro'] != null)) {
       intro = _parseSkipInterval(json['intro'] ?? json['skip_intro']);
     }
     if (ending == null &&
@@ -646,19 +671,19 @@ class EpisodeStreamData {
           normalizeQualityLabel(serverName) ??
           'Auto';
       final isDirect = looksLikeDirectVideoUrl(cleanedUrl, mimeType: mimeType);
-      final mergedHeaders = <String, String>{
-        ...rootHeaders,
-        ...?headers,
-      };
+      final mergedHeaders = <String, String>{...rootHeaders, ...?headers};
 
       final idx = servers.length + 1;
       final serverId = 'srv_$idx';
       if (seenUrls.add(cleanedUrl)) {
         final cleanServerName = (serverName != null && serverName.isNotEmpty)
             ? serverName
-            : (isDirect ? 'Server $idx · Direct Stream' : 'Server $idx · Embed');
+            : (isDirect
+                  ? 'Server $idx · Direct Stream'
+                  : 'Server $idx · Embed');
         final shortLbl = idx == 1 ? 'Server 1' : 'Server $idx';
-        final metaSub = subtitle ??
+        final metaSub =
+            subtitle ??
             (isDirect
                 ? '$qLabel · ${cleanedUrl.contains('.m3u8') ? 'HLS Stream' : 'Direct MP4'}'
                 : '$qLabel · Embed Player');
@@ -722,11 +747,13 @@ class EpisodeStreamData {
       }
       if (node is Map) {
         final map = Map<String, dynamic>.from(node);
-        final localQ = parseStr(
+        final localQ =
+            parseStr(
               map['quality'] ?? map['resolution'] ?? map['res'] ?? map['label'],
             ) ??
             inheritedQuality;
-        final localName = parseStr(
+        final localName =
+            parseStr(
               map['server'] ??
                   map['provider'] ??
                   map['name'] ??
@@ -762,7 +789,9 @@ class EpisodeStreamData {
             headers: localHeaders,
             sizeBytes: rawSizeBytes,
             sizeMb: rawSizeMb,
-            sizeEstimated: map['size_estimated'] is bool ? map['size_estimated'] as bool : null,
+            sizeEstimated: map['size_estimated'] is bool
+                ? map['size_estimated'] as bool
+                : null,
           );
         }
 
@@ -788,9 +817,10 @@ class EpisodeStreamData {
 
         // Handle quality-keyed maps like { "720p": [...], "480p": "..." }
         for (final entry in map.entries) {
-          if (RegExp(r'^(2160|1440|1080|720|480|360|240)p?$',
-                  caseSensitive: false)
-              .hasMatch(entry.key.trim())) {
+          if (RegExp(
+            r'^(2160|1440|1080|720|480|360|240)p?$',
+            caseSensitive: false,
+          ).hasMatch(entry.key.trim())) {
             walkEntry(
               entry.value,
               inheritedQuality: entry.key,
@@ -818,14 +848,18 @@ class EpisodeStreamData {
       );
 
     final (introSkip, endingSkip) = _parseSkipTimes(json);
-    final reportedDuration = parseInt(json['duration_seconds'] ?? json['duration']);
+    final reportedDuration = parseInt(
+      json['duration_seconds'] ?? json['duration'],
+    );
 
     return EpisodeStreamData(
       episodeId: parseStr(json['episode_id'] ?? json['id']) ?? episodeId,
-      title: parseStr(json['title'] ?? json['name']) ??
+      title:
+          parseStr(json['title'] ?? json['name']) ??
           fallbackTitle ??
           'Episode ${fallbackEpisodeNumber ?? 1}',
-      episodeNumber: parseInt(
+      episodeNumber:
+          parseInt(
             json['episode_number'] ?? json['number'] ?? json['episode'],
           ) ??
           fallbackEpisodeNumber ??
@@ -843,12 +877,12 @@ class EpisodeStreamData {
   /// to `.mp4`) matching the requested quality, preferring progressive MP4 over
   /// HLS for the same resolution.
   StreamServerOption? pickDownloadableServer(String preferredQuality) {
-    final downloadable =
-        servers.where((s) => s.isDownloadable).toList(growable: false);
+    final downloadable = servers
+        .where((s) => s.isDownloadable)
+        .toList(growable: false);
     if (downloadable.isEmpty) return null;
 
-    final wanted =
-        normalizeQualityLabel(preferredQuality)?.toLowerCase() ?? '';
+    final wanted = normalizeQualityLabel(preferredQuality)?.toLowerCase() ?? '';
     if (wanted.isNotEmpty) {
       for (final s in downloadable) {
         if (s.quality.toLowerCase() == wanted && s.isDownloadableMp4) return s;
@@ -866,12 +900,12 @@ class EpisodeStreamData {
   /// Picks the best direct `.mp4` server for offline download matching the
   /// requested quality (e.g. `'720p HD'`), falling back to any direct `.mp4`.
   StreamServerOption? pickDownloadableMp4Server(String preferredQuality) {
-    final mp4Servers =
-        servers.where((s) => s.isDownloadableMp4).toList(growable: false);
+    final mp4Servers = servers
+        .where((s) => s.isDownloadableMp4)
+        .toList(growable: false);
     if (mp4Servers.isEmpty) return null;
 
-    final wanted =
-        normalizeQualityLabel(preferredQuality)?.toLowerCase() ?? '';
+    final wanted = normalizeQualityLabel(preferredQuality)?.toLowerCase() ?? '';
     if (wanted.isNotEmpty) {
       for (final s in mp4Servers) {
         if (s.quality.toLowerCase() == wanted) return s;
@@ -950,13 +984,7 @@ class EpisodeStreamData {
   }
 }
 
-enum SleepTimerMode {
-  off,
-  minutes15,
-  minutes30,
-  minutes60,
-  endOfEpisode,
-}
+enum SleepTimerMode { off, minutes15, minutes30, minutes60, endOfEpisode }
 
 /// State that follows one regular playback through fullscreen and floating PiP.
 class PlaybackContinuity {
@@ -966,7 +994,9 @@ class PlaybackContinuity {
   void Function()? onSleep;
   bool autoNextDismissed = false;
   bool tried720p = false;
-  String? completedBy;
+  String? completionQueuedBy;
+  Object? completionEnqueue;
+  WatchPlayback? watchPlayback;
 
   void setSleep(SleepTimerMode mode, {Duration? delay}) {
     _alarm?.cancel();

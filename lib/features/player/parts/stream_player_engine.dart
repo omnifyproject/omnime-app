@@ -933,7 +933,8 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
       _streamErrorMessage = null;
       _loadedStreamKey = null;
       _autoNextDismissed = false;
-      _session.completedBy = null;
+      _session.completionQueuedBy = null;
+      _session.completionEnqueue = null;
       _session.tried720p = false;
       _lastSyncedSecond = -999;
       _pendingWatchedSeconds = 0;

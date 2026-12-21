@@ -123,7 +123,9 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
         DeviceOrientation.landscapeRight,
       ]),
     );
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+    );
   }
 
   void _restorePortraitOrientation() {
@@ -306,8 +308,11 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
         _persistProgressToFirestore(force: true);
       } else {
         if (vc.value.isCompleted ||
-            (vc.value.duration > Duration.zero && vc.value.position >= vc.value.duration)) {
-          _session.completedBy = null;
+            (vc.value.duration > Duration.zero &&
+                vc.value.position >= vc.value.duration)) {
+          _session.completionQueuedBy = null;
+          _session.completionEnqueue = null;
+          _session.watchPlayback = null;
           _lastSyncedSecond = -999;
           _autoNextDismissed = false;
         }
@@ -324,17 +329,18 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
   }
 
   void _seekRelative(int deltaSeconds) {
-    final targetSec =
-        (_position.inSeconds + deltaSeconds).clamp(0, _duration.inSeconds);
+    final targetSec = (_position.inSeconds + deltaSeconds).clamp(
+      0,
+      _duration.inSeconds,
+    );
     _seekTo(Duration(seconds: targetSec));
   }
 
   void _seekTo(Duration target) {
-    final maxSeekSec =
-        _duration.inSeconds > 4 ? _duration.inSeconds - 2 : _duration.inSeconds;
-    final clamped = Duration(
-      seconds: target.inSeconds.clamp(0, maxSeekSec),
-    );
+    final maxSeekSec = _duration.inSeconds > 4
+        ? _duration.inSeconds - 2
+        : _duration.inSeconds;
+    final clamped = Duration(seconds: target.inSeconds.clamp(0, maxSeekSec));
     final vc = _videoController;
     if (vc != null) {
       unawaited(vc.seekTo(clamped));
@@ -391,10 +397,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     );
   }
 
-  void _handleVerticalDragStart(
-    DragStartDetails details,
-    double stageWidth,
-  ) {
+  void _handleVerticalDragStart(DragStartDetails details, double stageWidth) {
     if (_isLocked || stageWidth <= 0 || !_isLandscape || _lockEdgeGestures) {
       _activeEdgeGesture = null;
       return;
@@ -410,13 +413,13 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     }
   }
 
-  void _handleVerticalDragUpdate(
-    DragUpdateDetails details,
-    double stageWidth,
-  ) {
+  void _handleVerticalDragUpdate(DragUpdateDetails details, double stageWidth) {
     if (_isLocked || stageWidth <= 0) return;
     if (!_isLandscape) {
-      final nextOffset = (_dragToPipOffset + details.delta.dy).clamp(0.0, 190.0);
+      final nextOffset = (_dragToPipOffset + details.delta.dy).clamp(
+        0.0,
+        190.0,
+      );
       if (nextOffset > 0.0 || _isDraggingToPip) {
         _mutate(() {
           _isDraggingToPip = true;
@@ -568,8 +571,9 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final chosen = await showSleepTimerSheet(
       context,
       currentMode: _sleepTimerMode,
-      activeRemainingLabel:
-          _sleepTimerMode == SleepTimerMode.off ? null : _sleepTimerStatusLabel(),
+      activeRemainingLabel: _sleepTimerMode == SleepTimerMode.off
+          ? null
+          : _sleepTimerStatusLabel(),
     );
     if (chosen == null || !mounted || _usingWebEmbed) return;
     _applySleepTimer(chosen);
@@ -621,7 +625,8 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted || _handedOffToPip) {
         timer.cancel();
-      } else if (_sleepEndsAt != null && !DateTime.now().isBefore(_sleepEndsAt!)) {
+      } else if (_sleepEndsAt != null &&
+          !DateTime.now().isBefore(_sleepEndsAt!)) {
         _session.expireSleep();
       } else {
         _mutate(() {});
@@ -741,10 +746,9 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
 
     _restorePortraitOrientation();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(floatingPipProvider.notifier).enterPip(
-            session,
-            controller: handoffController,
-          );
+      ref
+          .read(floatingPipProvider.notifier)
+          .enterPip(session, controller: handoffController);
       if (!mounted) return;
       final router = GoRouter.maybeOf(context);
       if (router != null && router.canPop()) {
@@ -755,6 +759,24 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     });
   }
 
+  WatchPlayback _bindWatchPlayback(
+    UserProfileRepository repo,
+    String uid,
+    String animeId,
+  ) {
+    final current = _session.watchPlayback;
+    final episode = _currentEpisodeNumber;
+    if (current != null && current.matches(uid, animeId, episode)) {
+      return current;
+    }
+    return _session.watchPlayback = repo.startWatchPlayback(
+      uid: uid,
+      animeId: animeId,
+      episode: episode,
+      previous: current,
+    );
+  }
+
   void _persistProgressToFirestore({
     bool force = false,
     bool fromDispose = false,
@@ -762,8 +784,9 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final sec = _position.inSeconds;
     final totalSec = _duration.inSeconds > 0 ? _duration.inSeconds : 1440;
     final atCompletion = totalSec > 60 && sec / totalSec >= 0.85;
-    if (!force && (sec - _lastSyncedSecond).abs() < 60 &&
-        (!atCompletion || _session.completedBy != null)) {
+    if (!force &&
+        (sec - _lastSyncedSecond).abs() < 60 &&
+        (!atCompletion || _session.completionQueuedBy != null)) {
       return;
     }
     if (sec < 5) return;
@@ -772,7 +795,8 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final UserProfileRepository? repo;
     final AnimeDetail? detail;
     if (mounted && !fromDispose) {
-      uid = ref.read(authStateProvider).value?.uid ??
+      uid =
+          ref.read(authStateProvider).value?.uid ??
           ref.read(authServiceProvider).currentUser?.uid;
       repo = ref.read(userProfileRepositoryProvider);
       detail = _resolvedDetail();
@@ -782,70 +806,117 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
       detail = _cachedDetail;
     }
     if (uid == null || uid.isEmpty || repo == null || detail == null) return;
+    if (_session.completionEnqueue != null) return;
+    final playback = _bindWatchPlayback(repo, uid, detail.id);
 
     if (detail.genres.isNotEmpty &&
         WatchStatsService.markAnimeGenreSynced(detail.id, uid: uid)) {
-      unawaited(WatchStatsService.recordWatchedGenres(detail.id, detail.genres, uid: uid));
+      unawaited(
+        WatchStatsService.recordWatchedGenres(
+          detail.id,
+          detail.genres,
+          uid: uid,
+        ),
+      );
       unawaited(repo.recordWatchedGenres(uid: uid, genres: detail.genres));
     }
 
     _lastSyncedSecond = sec;
 
-    var earnedMinutes = _pendingWatchedSeconds ~/ 60;
+    final pendingSeconds = _pendingWatchedSeconds;
+    var earnedMinutes = pendingSeconds ~/ 60;
     if (earnedMinutes > 0) {
       _pendingWatchedSeconds -= earnedMinutes * 60;
     } else if (fromDispose && _pendingWatchedSeconds >= 30) {
       earnedMinutes = 1;
       _pendingWatchedSeconds = 0;
     }
-    final completed = _session.completedBy == uid;
+    final queued = _session.completionQueuedBy == uid;
     final account = uid;
     final repository = repo;
-    unawaited(WatchStatsService.completedMinutes.flush(
-      account,
-      completed ? earnedMinutes : 0,
-      (minutes) => repository.addWatchMinutes(uid: account, deltaWatchedMinutes: minutes),
-    ));
-    if (completed) return;
+    unawaited(
+      WatchStatsService.completedMinutes.flush(
+        account,
+        queued ? earnedMinutes : 0,
+        (minutes) => repository.addWatchMinutes(
+          uid: account,
+          deltaWatchedMinutes: minutes,
+        ),
+      ),
+    );
+    if (queued) {
+      unawaited(repo.flushPendingCompletions(uid));
+      return;
+    }
 
     if (atCompletion) {
-      _session.completedBy = uid;
+      final session = _session;
+      final attempt = session.completionEnqueue = Object();
+      final consumedSeconds = pendingSeconds - _pendingWatchedSeconds;
       unawaited(
-        repo.recordCompletedEpisode(
-          uid: uid,
-          animeId: detail.id,
-          title: detail.title,
-          posterUrl: detail.posterUrl,
-          episodeNumber: _currentEpisodeNumber,
-          episodeLabel: 'Episode $_currentEpisodeNumber',
-          watchedMinutes: earnedMinutes,
-        ),
+        repo
+            .recordCompletedEpisode(
+              uid: uid,
+              animeId: detail.id,
+              title: detail.title,
+              posterUrl: detail.posterUrl,
+              episodeNumber: _currentEpisodeNumber,
+              episodeLabel: 'Episode $_currentEpisodeNumber',
+              watchedMinutes: earnedMinutes,
+              deferSync: true,
+              playback: playback,
+            )
+            .then(
+              (_) {
+                if (session.completionEnqueue == attempt) {
+                  session.completionQueuedBy = uid;
+                }
+              },
+              onError: (Object _) {
+                if (session.completionEnqueue == attempt &&
+                    identical(session, _session)) {
+                  _pendingWatchedSeconds += consumedSeconds;
+                  _lastSyncedSecond = -999;
+                }
+              },
+            )
+            .whenComplete(() {
+              if (session.completionEnqueue == attempt) {
+                session.completionEnqueue = null;
+              }
+            }),
       );
       return;
     }
 
     unawaited(
-      repo.saveWatchProgress(
-        uid: uid,
-        entry: WatchProgressEntry(
-          animeId: detail.id,
-          title: detail.title,
-          posterUrl: detail.posterUrl,
-          bannerUrl: detail.bannerUrl,
-          episodeNumber: _currentEpisodeNumber,
-          episodeLabel: 'EP $_currentEpisodeNumber',
-          positionSeconds: sec,
-          durationSeconds: totalSec,
-          updatedAt: DateTime.now(),
-        ),
-        deltaWatchedMinutes: earnedMinutes,
-      ),
+      repo
+          .saveWatchProgress(
+            uid: uid,
+            entry: WatchProgressEntry(
+              animeId: detail.id,
+              title: detail.title,
+              posterUrl: detail.posterUrl,
+              bannerUrl: detail.bannerUrl,
+              episodeNumber: _currentEpisodeNumber,
+              episodeLabel: 'EP $_currentEpisodeNumber',
+              positionSeconds: sec,
+              durationSeconds: totalSec,
+              updatedAt: DateTime.now(),
+            ),
+            deltaWatchedMinutes: earnedMinutes,
+            playback: playback,
+          )
+          .catchError((Object _) {
+            if (mounted && _lastSyncedSecond == sec) _lastSyncedSecond = -999;
+          }),
     );
   }
 
   Future<void> _handleToggleSave(AnimeDetail detail) async {
     HapticFeedback.selectionClick();
-    final user = ref.read(authStateProvider).value ??
+    final user =
+        ref.read(authStateProvider).value ??
         ref.read(authServiceProvider).currentUser;
     if (user == null) {
       showOmnimeToast(

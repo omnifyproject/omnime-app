@@ -101,7 +101,10 @@ class SavedAnimeEntry {
 
   String get displayRating {
     final cleaned = rating?.trim();
-    if (cleaned == null || cleaned.isEmpty || cleaned == '0' || cleaned == '0.0') {
+    if (cleaned == null ||
+        cleaned.isEmpty ||
+        cleaned == '0' ||
+        cleaned == '0.0') {
       return '8.5';
     }
     return cleaned;
@@ -139,8 +142,12 @@ class SavedAnimeEntry {
 
   factory SavedAnimeEntry.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
+  ) => SavedAnimeEntry.fromFirestoreData(doc.id, doc.data() ?? const {});
+
+  factory SavedAnimeEntry.fromFirestoreData(
+    String docId,
+    Map<String, dynamic> data,
   ) {
-    final data = doc.data() ?? const <String, dynamic>{};
     final rawGenres = data['genres'];
     final genres = <String>[];
     if (rawGenres is List) {
@@ -152,7 +159,7 @@ class SavedAnimeEntry {
     return SavedAnimeEntry(
       id: (data['id'] as String?)?.trim().isNotEmpty == true
           ? (data['id'] as String).trim()
-          : doc.id,
+          : docId,
       title: (data['title'] as String?)?.trim() ?? 'Tanpa Judul',
       posterUrl: (data['posterUrl'] as String?)?.trim(),
       type: (data['type'] as String?)?.trim() ?? 'TV',
@@ -189,7 +196,7 @@ class SavedAnimeEntry {
       currentEpisode: (row['current_episode'] as num?)?.toInt(),
       savedAt: rawSavedAt != null
           ? (DateTime.tryParse(rawSavedAt)?.toLocal() ??
-              DateTime.fromMillisecondsSinceEpoch(0))
+                DateTime.fromMillisecondsSinceEpoch(0))
           : DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
@@ -197,7 +204,9 @@ class SavedAnimeEntry {
   static String _clampRequired(String? raw, int maxLen, String fallback) {
     final trimmed = raw?.trim() ?? '';
     final effective = trimmed.isEmpty ? fallback : trimmed;
-    return effective.length > maxLen ? effective.substring(0, maxLen) : effective;
+    return effective.length > maxLen
+        ? effective.substring(0, maxLen)
+        : effective;
   }
 
   static String? _clampNullable(String? raw, int maxLen) {
@@ -245,6 +254,7 @@ class WatchProgressEntry {
     required this.positionSeconds,
     required this.durationSeconds,
     required this.updatedAt,
+    this.revision,
   });
 
   final String animeId;
@@ -256,6 +266,7 @@ class WatchProgressEntry {
   final int positionSeconds;
   final int durationSeconds;
   final DateTime updatedAt;
+  final int? revision;
 
   double get progressFactor {
     if (durationSeconds <= 0) return 0.0;
@@ -263,7 +274,10 @@ class WatchProgressEntry {
   }
 
   String get metaLabel {
-    final remainingSec = (durationSeconds - positionSeconds).clamp(0, durationSeconds);
+    final remainingSec = (durationSeconds - positionSeconds).clamp(
+      0,
+      durationSeconds,
+    );
     final remainingMin = (remainingSec / 60).ceil();
     return 'Sisa $remainingMin mnt · ${_formatClock(positionSeconds)} / ${_formatClock(durationSeconds)}';
   }
@@ -277,14 +291,18 @@ class WatchProgressEntry {
 
   factory WatchProgressEntry.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
+  ) => WatchProgressEntry.fromFirestoreData(doc.id, doc.data() ?? const {});
+
+  factory WatchProgressEntry.fromFirestoreData(
+    String docId,
+    Map<String, dynamic> data,
   ) {
-    final data = doc.data() ?? const <String, dynamic>{};
     final epNum = (data['episodeNumber'] as num?)?.toInt() ?? 1;
     final rawLabel = (data['episodeLabel'] as String?)?.trim();
     return WatchProgressEntry(
       animeId: (data['animeId'] as String?)?.trim().isNotEmpty == true
           ? (data['animeId'] as String).trim()
-          : doc.id,
+          : docId,
       title: (data['title'] as String?)?.trim() ?? 'Tanpa Judul',
       posterUrl: (data['posterUrl'] as String?)?.trim(),
       bannerUrl: (data['bannerUrl'] as String?)?.trim(),
@@ -315,9 +333,10 @@ class WatchProgressEntry {
           : (epNum > 0 ? 'EP $epNum' : 'Movie'),
       positionSeconds: (row['position_seconds'] as num?)?.toInt() ?? 0,
       durationSeconds: (row['duration_seconds'] as num?)?.toInt() ?? 1440,
+      revision: (row['revision'] as num?)?.toInt(),
       updatedAt: rawUpdatedAt != null
           ? (DateTime.tryParse(rawUpdatedAt)?.toLocal() ??
-              DateTime.fromMillisecondsSinceEpoch(0))
+                DateTime.fromMillisecondsSinceEpoch(0))
           : DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
@@ -377,13 +396,17 @@ class WatchHistoryEntry {
 
   factory WatchHistoryEntry.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
+  ) => WatchHistoryEntry.fromFirestoreData(doc.id, doc.data() ?? const {});
+
+  factory WatchHistoryEntry.fromFirestoreData(
+    String docId,
+    Map<String, dynamic> data,
   ) {
-    final data = doc.data() ?? const <String, dynamic>{};
     final epNum = (data['episodeNumber'] as num?)?.toInt() ?? 1;
     final rawLabel = (data['episodeLabel'] as String?)?.trim();
     return WatchHistoryEntry(
-      id: doc.id,
-      animeId: (data['animeId'] as String?)?.trim() ?? doc.id,
+      id: docId,
+      animeId: (data['animeId'] as String?)?.trim() ?? docId,
       title: (data['title'] as String?)?.trim() ?? 'Tanpa Judul',
       posterUrl: (data['posterUrl'] as String?)?.trim(),
       episodeNumber: epNum,
@@ -402,7 +425,8 @@ class WatchHistoryEntry {
     final rawLabel = (row['episode_label'] as String?)?.trim();
     final rawWatchedAt = row['watched_at']?.toString();
     return WatchHistoryEntry(
-      id: (row['entry_id'] as String?)?.trim() ??
+      id:
+          (row['entry_id'] as String?)?.trim() ??
           (row['anime_id'] as String?)?.trim() ??
           '',
       animeId: (row['anime_id'] as String?)?.trim() ?? '',
@@ -415,7 +439,7 @@ class WatchHistoryEntry {
       watchedMinutes: (row['watched_minutes'] as num?)?.toInt() ?? 24,
       watchedAt: rawWatchedAt != null
           ? (DateTime.tryParse(rawWatchedAt)?.toLocal() ??
-              DateTime.fromMillisecondsSinceEpoch(0))
+                DateTime.fromMillisecondsSinceEpoch(0))
           : DateTime.fromMillisecondsSinceEpoch(0),
     );
   }

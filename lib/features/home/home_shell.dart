@@ -24,6 +24,7 @@ import '../nobar/nobar_rooms_screen.dart';
 import '../notifications/models/notification_item.dart';
 import '../notifications/notifications_view.dart';
 import '../notifications/providers/notifications_providers.dart';
+import '../profile/providers/profile_providers.dart';
 import '../profile/profile_view.dart';
 import '../schedule/schedule_view.dart';
 import '../search/search_anime_screen.dart';
@@ -202,6 +203,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(userProfileBootstrapProvider);
     // Automatically push newly arrived episode releases whenever notificationItems
     // or reminder setting updates across any tab or pull-to-refresh.
     ref.listen<List<OmnimeNotificationItem>>(
