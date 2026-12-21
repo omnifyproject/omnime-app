@@ -217,7 +217,7 @@ extension _StreamPlayerPortraitBody on _StreamPlayerScreenState {
                                       if (!mounted) return;
                                       showOmnimeToast(
                                         context,
-                                        message: e.message,
+                                        message: e.userMessage,
                                         icon: LucideIcons.circle_alert,
                                         tone: OmnimeToastTone.error,
                                       );

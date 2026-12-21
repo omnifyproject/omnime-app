@@ -580,16 +580,28 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     });
 
     final detailAsync = ref.watch(animeDetailProvider(_detailArgs));
+    final currentUid = ref.read(authStateProvider).value?.uid ??
+        ref.read(authServiceProvider).currentUser?.uid;
     final detail = detailAsync.valueOrNull ??
         widget.args.detail ??
         (widget.args.seedItem != null
             ? AnimeDetail.fromSeedItem(widget.args.seedItem!)
-            : AnimeDetail.seedFallback(widget.args.animeId));
+            : currentUid == null
+                ? AnimeDetail.seedFallback(widget.args.animeId)
+                : AnimeDetail(
+                    id: widget.args.animeId,
+                    title: (widget.args.animeTitle?.trim().isNotEmpty == true)
+                        ? widget.args.animeTitle!.trim()
+                        : 'Memuat...',
+                    status: 'Ongoing',
+                    type: 'TV',
+                    episodes: const <AnimeEpisode>[],
+                    isFullDetailLoaded: false,
+                  ));
 
     _cachedDetail = detail;
     _cachedProfileRepo = ref.read(userProfileRepositoryProvider);
-    _cachedUid = ref.read(authStateProvider).value?.uid ??
-        ref.read(authServiceProvider).currentUser?.uid;
+    _cachedUid = currentUid;
 
     if (detail.episodes.isNotEmpty) {
       final matching = detail.episodes

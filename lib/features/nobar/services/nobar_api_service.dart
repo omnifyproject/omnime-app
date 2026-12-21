@@ -13,8 +13,22 @@ class NobarApiException implements Exception {
   final String code;
   final String message;
 
+  bool get isPlanLocked =>
+      code == 'NOBAR_PLAN_REQUIRED' || code == 'MOBILE_AUTH_REQUIRED';
+
+  String get userMessage {
+    switch (code) {
+      case 'NOBAR_PLAN_REQUIRED':
+        return 'Fitur Nobar belum tersedia saat ini.';
+      case 'MOBILE_AUTH_REQUIRED':
+        return 'Masuk ke akunmu untuk memakai fitur Nobar.';
+      default:
+        return message;
+    }
+  }
+
   @override
-  String toString() => message;
+  String toString() => userMessage;
 }
 
 class NobarApiService {

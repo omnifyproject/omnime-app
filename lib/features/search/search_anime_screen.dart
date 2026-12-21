@@ -921,12 +921,23 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                             color: OmnimeColors.textMuted,
                                           ),
                                           const SizedBox(width: 6),
-                                          Text(
-                                            term,
-                                            style: const TextStyle(
-                                              color: Color(0xFFB8C0D0),
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w500,
+                                          ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              maxWidth: (MediaQuery.sizeOf(
+                                                        context,
+                                                      ).width -
+                                                      96)
+                                                  .clamp(140.0, 280.0),
+                                            ),
+                                            child: Text(
+                                              term,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Color(0xFFB8C0D0),
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w500,
+                                              ),
                                             ),
                                           ),
                                         ],

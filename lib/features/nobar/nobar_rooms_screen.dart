@@ -54,6 +54,7 @@ class _NobarRoomsScreenState extends ConsumerState<NobarRoomsScreen>
 
   NobarRoomsListing? _liveListing;
   String? _loadError;
+  bool _featureLocked = false;
   bool _initialLoading = true;
   bool _routeCurrent = false;
   bool _appResumed = true;
@@ -136,8 +137,28 @@ class _NobarRoomsScreenState extends ConsumerState<NobarRoomsScreen>
       setState(() {
         _liveListing = result;
         _loadError = null;
+        _featureLocked = false;
         _initialLoading = false;
       });
+    } on NobarApiException catch (e) {
+      if (!mounted) return;
+      if (e.isPlanLocked) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+        setState(() {
+          _liveListing = null;
+          _featureLocked = true;
+          _loadError = e.userMessage;
+          _initialLoading = false;
+        });
+      } else {
+        setState(() {
+          _initialLoading = false;
+          if (_liveListing == null) {
+            _loadError = e.userMessage;
+          }
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -258,9 +279,18 @@ class _NobarRoomsScreenState extends ConsumerState<NobarRoomsScreen>
       );
     } on NobarApiException catch (e) {
       if (!mounted) return;
+      if (e.isPlanLocked) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+        setState(() {
+          _liveListing = null;
+          _featureLocked = true;
+          _loadError = e.userMessage;
+        });
+      }
       showOmnimeToast(
         context,
-        message: e.message,
+        message: e.userMessage,
         icon: LucideIcons.circle_alert,
         tone: OmnimeToastTone.error,
       );
@@ -314,9 +344,18 @@ class _NobarRoomsScreenState extends ConsumerState<NobarRoomsScreen>
       );
     } on NobarApiException catch (e) {
       if (!mounted) return;
+      if (e.isPlanLocked) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+        setState(() {
+          _liveListing = null;
+          _featureLocked = true;
+          _loadError = e.userMessage;
+        });
+      }
       showOmnimeToast(
         context,
-        message: e.message,
+        message: e.userMessage,
         icon: LucideIcons.key_round,
         tone: OmnimeToastTone.warning,
       );
@@ -692,6 +731,15 @@ class _NobarRoomsScreenState extends ConsumerState<NobarRoomsScreen>
                                 color: OmnimeColors.primaryBlue,
                               ),
                             ),
+                          )
+                        else if (_featureLocked && listing == null)
+                          _NobarStateCard(
+                            icon: LucideIcons.lock,
+                            title: 'Nobar Belum Tersedia',
+                            subtitle:
+                                'Fitur nonton bareng sedang dinonaktifkan sementara. Kamu tetap bisa nonton anime seperti biasa.',
+                            actionLabel: 'Cek Ulang',
+                            onAction: () => _fetchRooms(silent: false),
                           )
                         else if (_loadError != null && listing == null)
                           _NobarStateCard(
