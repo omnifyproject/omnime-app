@@ -25,6 +25,7 @@ import 'features/latest/latest_episodes_screen.dart';
 import 'features/nobar/models/nobar_models.dart';
 import 'features/nobar/nobar_player_screen.dart';
 import 'features/nobar/nobar_rooms_screen.dart';
+import 'features/notifications/notifications_view.dart';
 import 'features/player/models/stream_models.dart';
 import 'features/player/stream_player_screen.dart';
 import 'features/player/widgets/floating_pip_overlay.dart';
@@ -167,6 +168,20 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) => _slideFadePage(
           state: state,
           child: const DownloadsScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/notifications',
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: Scaffold(
+            backgroundColor: const Color(0xFF0A0D16),
+            body: NotificationsView(
+              showBackButton: true,
+              onOpenScheduleTab: () => Navigator.of(context).pop('open_schedule'),
+              onOpenMoviesTab: () => Navigator.of(context).pop('open_movies'),
+            ),
+          ),
         ),
       ),
       GoRoute(

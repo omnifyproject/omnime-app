@@ -6,14 +6,24 @@ import 'package:firebase_core/firebase_core.dart';
 
 import '../models/anime_models.dart';
 import '../models/user_profile_models.dart';
+import 'supabase_watch_store.dart';
 
-/// Cloud Firestore service layer for Omnime user profile, saved anime,
-/// continue-watching progress, and completed watch history.
+/// Hybrid user data layer for Omnime:
+/// - `users/{uid}` profile metadata & counters stay on Cloud Firestore.
+/// - High-frequency `saved`, `watch_progress`, and `watch_history` route to
+///   Supabase Postgres when `SUPABASE_URL` & `SUPABASE_ANON_KEY` are supplied
+///   via `--dart-define`, or fall back transparently to Cloud Firestore.
 class UserProfileRepository {
-  UserProfileRepository({this._firestore});
+  UserProfileRepository({
+    this._firestore,
+    SupabaseWatchStore? supabaseStore,
+  }) : _supabase = supabaseStore ?? SupabaseWatchStore.fromEnvironment();
 
   final FirebaseFirestore? _firestore;
+  final SupabaseWatchStore? _supabase;
   final Set<String> _verifiedUserDocs = <String>{};
+
+  bool get usesSupabaseWatchStore => _supabase?.isConfigured ?? false;
 
   // User-document checks and retries can finish out of order. Only the newest
   // request may change the shared progress document for a given account/title.
@@ -170,8 +180,13 @@ class UserProfileRepository {
   static const int maxContinueWatchingItems = 10;
   static const int maxWatchHistoryItems = 60;
 
-  /// Real-time stream of bookmarked anime from `users/{uid}/saved`.
+  /// Real-time stream of bookmarked anime from `users/{uid}/saved`
+  /// (or Supabase `public.saved_anime` when configured).
   Stream<List<SavedAnimeEntry>> watchSavedAnime(String uid) {
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      return sb.watchSavedAnime(uid);
+    }
     final col = _savedCol(uid);
     if (col == null) {
       return Stream<List<SavedAnimeEntry>>.value(const <SavedAnimeEntry>[]);
@@ -190,9 +205,13 @@ class UserProfileRepository {
     }).handleError((_) {});
   }
 
-  /// Real-time stream of continue-watching items from `users/{uid}/watch_progress`,
-  /// capped to the 10 most recently watched titles.
+  /// Real-time stream of continue-watching items from `users/{uid}/watch_progress`
+  /// (or Supabase `public.watch_progress` when configured), capped to 10 titles.
   Stream<List<WatchProgressEntry>> watchContinueWatching(String uid) {
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      return sb.watchContinueWatching(uid);
+    }
     final col = _progressCol(uid);
     if (col == null) {
       return Stream<List<WatchProgressEntry>>.value(
@@ -213,8 +232,13 @@ class UserProfileRepository {
     }).handleError((_) {});
   }
 
-  /// Real-time stream of completed watch history from `users/{uid}/watch_history`.
+  /// Real-time stream of completed watch history from `users/{uid}/watch_history`
+  /// (or Supabase `public.watch_history` when configured).
   Stream<List<WatchHistoryEntry>> watchHistory(String uid) {
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      return sb.watchHistory(uid);
+    }
     final col = _historyCol(uid);
     if (col == null) {
       return Stream<List<WatchHistoryEntry>>.value(const <WatchHistoryEntry>[]);
@@ -233,12 +257,18 @@ class UserProfileRepository {
     }).handleError((_) {});
   }
 
-  /// Toggles an anime inside `users/{uid}/saved/{animeId}`.
+  /// Toggles an anime inside `users/{uid}/saved/{animeId}`
+  /// (or Supabase `public.saved_anime` when configured).
   /// Returns `true` if now saved, `false` if removed.
   Future<bool> toggleSavedAnime(String uid, AnimeItem item) async {
-    final col = _savedCol(uid);
     final docId = safeDocId(item.id);
-    if (col == null || docId.isEmpty) return false;
+    if (docId.isEmpty) return false;
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      return sb.toggleSavedAnime(uid, item, docId: docId);
+    }
+    final col = _savedCol(uid);
+    if (col == null) return false;
 
     final docRef = col.doc(docId);
     final snap = await docRef.get();
@@ -256,9 +286,15 @@ class UserProfileRepository {
   }
 
   Future<void> removeSavedAnime(String uid, String animeId) async {
-    final col = _savedCol(uid);
     final docId = safeDocId(animeId);
-    if (col == null || docId.isEmpty) return;
+    if (docId.isEmpty) return;
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      await sb.removeSavedAnime(uid, docId);
+      return;
+    }
+    final col = _savedCol(uid);
+    if (col == null) return;
     await col.doc(docId).delete();
   }
 
@@ -294,15 +330,34 @@ class UserProfileRepository {
     required WatchProgressEntry entry,
     int deltaWatchedMinutes = 0,
   }) async {
+    final docId = safeDocId(entry.animeId);
+    if (docId.isEmpty) return;
+    final safeDelta = deltaWatchedMinutes.clamp(0, 1440);
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      final key = (uid, docId);
+      final token = _latestProgressWrite[key] = Object();
+      try {
+        await sb.saveWatchProgress(uid: uid, docId: docId, entry: entry);
+        if (safeDelta > 0) {
+          await addWatchMinutes(
+            uid: uid,
+            deltaWatchedMinutes: safeDelta,
+          ).catchError((Object _) {});
+        }
+      } finally {
+        if (_latestProgressWrite[key] == token) _latestProgressWrite.remove(key);
+      }
+      return;
+    }
+
     final db = _db;
     final col = _progressCol(uid);
     final userDoc = _userDoc(uid);
-    final docId = safeDocId(entry.animeId);
-    if (col == null || docId.isEmpty) return;
+    if (col == null) return;
 
     final safeDuration = entry.durationSeconds.clamp(1, 86400);
     final safePosition = entry.positionSeconds.clamp(0, safeDuration);
-    final safeDelta = deltaWatchedMinutes.clamp(0, 1440);
     final safeEp = entry.episodeNumber.clamp(0, 100000);
     final progressData = entry.toFirestore()
       ..['animeId'] = docId
@@ -389,21 +444,51 @@ class UserProfileRepository {
     required String episodeLabel,
     int watchedMinutes = 24,
   }) async {
+    final docId = safeDocId(animeId);
+    if (docId.isEmpty) return;
+    final safeEp = episodeNumber.clamp(0, 100000);
+    final safeMinutes = watchedMinutes.clamp(0, 1440);
+
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      final key = (uid, docId);
+      final token = _latestProgressWrite[key] = Object();
+      try {
+        await sb.recordCompletedEpisode(
+          uid: uid,
+          docId: docId,
+          title: title,
+          posterUrl: posterUrl,
+          episodeNumber: safeEp,
+          episodeLabel: episodeLabel,
+          watchedMinutes: safeMinutes,
+          deleteActiveProgress: _latestProgressWrite[key] == token,
+        );
+        final userDoc = _userDoc(uid);
+        if (userDoc != null &&
+            await _ensureUserDocExistsForCounterUpdate(uid)) {
+          await userDoc.update(<String, dynamic>{
+            'watchedCount': FieldValue.increment(1),
+            'totalWatchMinutes': FieldValue.increment(safeMinutes),
+            'updatedAt': FieldValue.serverTimestamp(),
+          }).catchError((Object _) {});
+        }
+      } finally {
+        if (_latestProgressWrite[key] == token) _latestProgressWrite.remove(key);
+      }
+      return;
+    }
+
     final db = _db;
     final userDoc = _userDoc(uid);
     final historyCol = _historyCol(uid);
     final progressCol = _progressCol(uid);
-    final docId = safeDocId(animeId);
     if (db == null ||
         userDoc == null ||
         historyCol == null ||
-        progressCol == null ||
-        docId.isEmpty) {
+        progressCol == null) {
       return;
     }
-
-    final safeEp = episodeNumber.clamp(0, 100000);
-    final safeMinutes = watchedMinutes.clamp(0, 1440);
     final rawHistoryId = '${docId}_ep_$safeEp';
     final historyId = rawHistoryId.length > 200
         ? rawHistoryId.substring(0, 200)
@@ -476,6 +561,11 @@ class UserProfileRepository {
 
   /// Clears both `watch_progress` and `watch_history` for the user.
   Future<void> clearWatchHistory(String uid) async {
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      await sb.clearWatchHistory(uid);
+      return;
+    }
     final db = _db;
     final progressCol = _progressCol(uid);
     final historyCol = _historyCol(uid);
@@ -491,8 +581,14 @@ class UserProfileRepository {
     await _deleteReferencesInChunks(db, allRefs);
   }
 
-  /// Clears all bookmarked anime in `users/{uid}/saved`.
+  /// Clears all bookmarked anime in `users/{uid}/saved`
+  /// (or Supabase `public.saved_anime` when configured).
   Future<void> clearSavedAnime(String uid) async {
+    final sb = _supabase;
+    if (sb != null && sb.isConfigured) {
+      await sb.clearSavedAnime(uid);
+      return;
+    }
     final db = _db;
     final savedCol = _savedCol(uid);
     if (db == null || savedCol == null) return;

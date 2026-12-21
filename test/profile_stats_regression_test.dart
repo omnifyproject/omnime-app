@@ -120,6 +120,12 @@ class _Collection extends Fake implements CollectionReference<_Data> {
   }
 
   @override
+  Query<_Data> orderBy(Object field, {bool descending = false}) => this;
+
+  @override
+  Query<_Data> limit(int length) => this;
+
+  @override
   Stream<QuerySnapshot<_Data>> snapshots({
     bool includeMetadataChanges = false,
     ListenSource source = ListenSource.defaultSource,

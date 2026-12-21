@@ -153,12 +153,14 @@ class _ProfileSectionHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.actionLabel,
+    this.actionIcon,
     this.onAction,
   });
 
   final String title;
   final String subtitle;
   final String? actionLabel;
+  final IconData? actionIcon;
   final VoidCallback? onAction;
 
   @override
@@ -203,13 +205,26 @@ class _ProfileSectionHeader extends StatelessWidget {
               behavior: HitTestBehavior.opaque,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 2),
-                child: Text(
-                  actionLabel!,
-                  style: const TextStyle(
-                    color: OmnimeColors.accentBlue,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      actionLabel!,
+                      style: const TextStyle(
+                        color: OmnimeColors.accentBlue,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (actionIcon != null) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        actionIcon,
+                        size: 13,
+                        color: OmnimeColors.accentBlue,
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),

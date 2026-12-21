@@ -31,10 +31,14 @@ class HomeDiscoverView extends ConsumerStatefulWidget {
     super.key,
     required this.onOpenScheduleTab,
     required this.onOpenMoviesTab,
+    this.onOpenNotifications,
+    this.unreadNotifCount = 0,
   });
 
   final VoidCallback onOpenScheduleTab;
   final VoidCallback onOpenMoviesTab;
+  final VoidCallback? onOpenNotifications;
+  final int unreadNotifCount;
 
   @override
   ConsumerState<HomeDiscoverView> createState() => _HomeDiscoverViewState();
@@ -299,6 +303,8 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
                                 ),
                                 onDetail: (item) =>
                                     _openAnimeDetail(context, item),
+                                onOpenNotifications: widget.onOpenNotifications,
+                                unreadNotifCount: widget.unreadNotifCount,
                               ),
                             ),
                           ),

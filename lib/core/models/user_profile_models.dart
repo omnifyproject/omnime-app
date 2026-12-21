@@ -167,6 +167,33 @@ class SavedAnimeEntry {
     );
   }
 
+  factory SavedAnimeEntry.fromSupabaseJson(Map<String, dynamic> row) {
+    final rawGenres = row['genres'];
+    final genres = <String>[];
+    if (rawGenres is List) {
+      for (final g in rawGenres) {
+        final s = g?.toString().trim() ?? '';
+        if (s.isNotEmpty) genres.add(s);
+      }
+    }
+    final rawSavedAt = row['saved_at']?.toString();
+    return SavedAnimeEntry(
+      id: (row['anime_id'] as String?)?.trim() ?? '',
+      title: (row['title'] as String?)?.trim() ?? 'Tanpa Judul',
+      posterUrl: (row['poster_url'] as String?)?.trim(),
+      type: (row['type'] as String?)?.trim() ?? 'TV',
+      status: (row['status'] as String?)?.trim() ?? 'Ongoing',
+      rating: (row['rating'] as String?)?.trim(),
+      genres: genres,
+      views: (row['views'] as num?)?.toInt() ?? 0,
+      currentEpisode: (row['current_episode'] as num?)?.toInt(),
+      savedAt: rawSavedAt != null
+          ? (DateTime.tryParse(rawSavedAt)?.toLocal() ??
+              DateTime.fromMillisecondsSinceEpoch(0))
+          : DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+
   static String _clampRequired(String? raw, int maxLen, String fallback) {
     final trimmed = raw?.trim() ?? '';
     final effective = trimmed.isEmpty ? fallback : trimmed;
@@ -273,6 +300,28 @@ class WatchProgressEntry {
     );
   }
 
+  factory WatchProgressEntry.fromSupabaseJson(Map<String, dynamic> row) {
+    final epNum = (row['episode_number'] as num?)?.toInt() ?? 1;
+    final rawLabel = (row['episode_label'] as String?)?.trim();
+    final rawUpdatedAt = row['updated_at']?.toString();
+    return WatchProgressEntry(
+      animeId: (row['anime_id'] as String?)?.trim() ?? '',
+      title: (row['title'] as String?)?.trim() ?? 'Tanpa Judul',
+      posterUrl: (row['poster_url'] as String?)?.trim(),
+      bannerUrl: (row['banner_url'] as String?)?.trim(),
+      episodeNumber: epNum,
+      episodeLabel: (rawLabel != null && rawLabel.isNotEmpty)
+          ? rawLabel
+          : (epNum > 0 ? 'EP $epNum' : 'Movie'),
+      positionSeconds: (row['position_seconds'] as num?)?.toInt() ?? 0,
+      durationSeconds: (row['duration_seconds'] as num?)?.toInt() ?? 1440,
+      updatedAt: rawUpdatedAt != null
+          ? (DateTime.tryParse(rawUpdatedAt)?.toLocal() ??
+              DateTime.fromMillisecondsSinceEpoch(0))
+          : DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+
   Map<String, dynamic> toFirestore() {
     return <String, dynamic>{
       'animeId': animeId,
@@ -344,6 +393,29 @@ class WatchHistoryEntry {
       watchedMinutes: (data['watchedMinutes'] as num?)?.toInt() ?? 24,
       watchedAt: data['watchedAt'] is Timestamp
           ? (data['watchedAt'] as Timestamp).toDate()
+          : DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+
+  factory WatchHistoryEntry.fromSupabaseJson(Map<String, dynamic> row) {
+    final epNum = (row['episode_number'] as num?)?.toInt() ?? 1;
+    final rawLabel = (row['episode_label'] as String?)?.trim();
+    final rawWatchedAt = row['watched_at']?.toString();
+    return WatchHistoryEntry(
+      id: (row['entry_id'] as String?)?.trim() ??
+          (row['anime_id'] as String?)?.trim() ??
+          '',
+      animeId: (row['anime_id'] as String?)?.trim() ?? '',
+      title: (row['title'] as String?)?.trim() ?? 'Tanpa Judul',
+      posterUrl: (row['poster_url'] as String?)?.trim(),
+      episodeNumber: epNum,
+      episodeLabel: (rawLabel != null && rawLabel.isNotEmpty)
+          ? rawLabel
+          : (epNum > 0 ? 'Ep $epNum' : 'Movie'),
+      watchedMinutes: (row['watched_minutes'] as num?)?.toInt() ?? 24,
+      watchedAt: rawWatchedAt != null
+          ? (DateTime.tryParse(rawWatchedAt)?.toLocal() ??
+              DateTime.fromMillisecondsSinceEpoch(0))
           : DateTime.fromMillisecondsSinceEpoch(0),
     );
   }

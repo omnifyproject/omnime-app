@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../../../core/models/anime_models.dart';
 import '../../../../core/models/user_profile_models.dart';
@@ -92,6 +93,8 @@ class DiscoverHeroCarousel extends StatelessWidget {
     required this.onPageChanged,
     required this.onWatch,
     required this.onDetail,
+    this.onOpenNotifications,
+    this.unreadNotifCount = 0,
   });
 
   final List<AnimeItem> items;
@@ -101,6 +104,8 @@ class DiscoverHeroCarousel extends StatelessWidget {
   final ValueChanged<int> onPageChanged;
   final ValueChanged<AnimeItem> onWatch;
   final ValueChanged<AnimeItem> onDetail;
+  final VoidCallback? onOpenNotifications;
+  final int unreadNotifCount;
 
   @override
   Widget build(BuildContext context) {
@@ -197,6 +202,60 @@ class DiscoverHeroCarousel extends StatelessWidget {
             ],
           ),
         ),
+        if (onOpenNotifications != null)
+          Positioned(
+            top: topPadding + 5,
+            right: 20,
+            child: Semantics(
+              button: true,
+              label: 'Notifikasi',
+              child: GestureDetector(
+                key: const ValueKey('home_notif_bell'),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  onOpenNotifications!();
+                },
+                behavior: HitTestBehavior.opaque,
+                child: LiquidGlassSurface(
+                  borderRadius: BorderRadius.circular(9999),
+                  blurSigma: 18,
+                  padding: EdgeInsets.zero,
+                  tintColor: const Color(0xFF0E1629).withValues(alpha: 0.62),
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        const Icon(
+                          LucideIcons.bell,
+                          size: 19,
+                          color: OmnimeColors.textPrimary,
+                        ),
+                        if (unreadNotifCount > 0)
+                          Positioned(
+                            top: 8,
+                            right: 9,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEF4444),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xFF0E1629),
+                                  width: 1.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (activeItem != null)
           Positioned(
             left: 20,

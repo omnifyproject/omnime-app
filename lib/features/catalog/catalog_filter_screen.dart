@@ -430,13 +430,25 @@ class _CatalogFilterScreenState extends ConsumerState<CatalogFilterScreen> {
                           const SizedBox(width: 8),
                           GestureDetector(
                             onTap: _openSortSheet,
-                            child: Text(
-                              '${_query.sort.label} ↕',
-                              style: const TextStyle(
-                                color: OmnimeColors.accentBlue,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                            behavior: HitTestBehavior.opaque,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _query.sort.label,
+                                  style: const TextStyle(
+                                    color: OmnimeColors.accentBlue,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(
+                                  LucideIcons.arrow_up_down,
+                                  size: 13,
+                                  color: OmnimeColors.accentBlue,
+                                ),
+                              ],
                             ),
                           ),
                         ],

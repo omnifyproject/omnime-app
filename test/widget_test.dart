@@ -216,8 +216,9 @@ void main() {
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Jadwal'), findsOneWidget);
     expect(find.text('Movie'), findsOneWidget);
-    expect(find.text('Notif'), findsOneWidget);
+    expect(find.text('Nobar'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home_notif_bell')), findsOneWidget);
     expect(find.text('Populer #1 · ONA'), findsOneWidget);
     expect(find.text('Trending Minggu Ini'), findsOneWidget);
     expect(find.text('Phase 1 UI'), findsNothing);
@@ -756,15 +757,15 @@ void main() {
     expect(find.text('Movie'), findsOneWidget);
     expect(find.text('Adventure'), findsOneWidget);
     expect(find.text('Menampilkan genre Action'), findsOneWidget);
-    expect(find.text('Terpopuler ↕'), findsOneWidget);
+    expect(find.text('Terpopuler'), findsOneWidget);
 
     // Open sort bottom sheet & switch sort to Rating Tertinggi
-    await tester.tap(find.text('Terpopuler ↕'));
+    await tester.tap(find.text('Terpopuler'));
     await tester.pumpAndSettle();
     expect(find.text('Urutkan Katalog'), findsOneWidget);
     await tester.tap(find.text('Rating Tertinggi'));
     await tester.pumpAndSettle();
-    expect(find.text('Rating Tertinggi ↕'), findsOneWidget);
+    expect(find.text('Rating Tertinggi'), findsOneWidget);
 
     // Tap active Action × chip to clear genre filter
     await tester.tap(find.text('Action ×'));
@@ -2333,7 +2334,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Terpopuler ↕'));
+    await tester.tap(find.text('Terpopuler'));
     await tester.pumpAndSettle();
     expect(find.byType(OmnimeGlassSheetFrame), findsOneWidget);
     expect(find.text('Urutkan Katalog'), findsOneWidget);

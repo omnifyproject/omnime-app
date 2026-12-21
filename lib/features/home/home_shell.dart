@@ -145,24 +145,46 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     });
   }
 
-  static List<_DockNavItem> _buildDockItems({required bool hasUnreadNotif}) => [
-        const _DockNavItem(label: 'Home', iconType: OmnimeNavIconType.home),
-        const _DockNavItem(
+  static List<_DockNavItem> _buildDockItems() => const [
+        _DockNavItem(label: 'Home', iconType: OmnimeNavIconType.home),
+        _DockNavItem(
           label: 'Jadwal',
           iconType: OmnimeNavIconType.schedule,
         ),
-        const _DockNavItem(label: 'Movie', iconType: OmnimeNavIconType.movie),
-        const _DockNavItem(label: 'Nobar', iconType: OmnimeNavIconType.nobar),
+        _DockNavItem(label: 'Movie', iconType: OmnimeNavIconType.movie),
+        _DockNavItem(label: 'Nobar', iconType: OmnimeNavIconType.nobar),
         _DockNavItem(
-          label: 'Notif',
-          iconType: OmnimeNavIconType.notif,
-          hasUnreadDot: hasUnreadNotif,
-        ),
-        const _DockNavItem(
           label: 'Profile',
           iconType: OmnimeNavIconType.profile,
         ),
       ];
+
+  Future<void> _openNotificationsScreen() async {
+    HapticFeedback.lightImpact();
+    final router = GoRouter.maybeOf(context);
+    final Object? result = router != null
+        ? await router.push<Object?>('/notifications')
+        : await Navigator.of(context).push<Object?>(
+            MaterialPageRoute<Object?>(
+              builder: (routeContext) => Scaffold(
+                backgroundColor: OmnimeColors.obsidian,
+                body: NotificationsView(
+                  showBackButton: true,
+                  onOpenScheduleTab: () =>
+                      Navigator.of(routeContext).pop('open_schedule'),
+                  onOpenMoviesTab: () =>
+                      Navigator.of(routeContext).pop('open_movies'),
+                ),
+              ),
+            ),
+          );
+    if (!mounted) return;
+    if (result == 'open_schedule') {
+      _selectTab(1);
+    } else if (result == 'open_movies') {
+      _selectTab(2);
+    }
+  }
 
   void _openSearchScreen() {
     HapticFeedback.lightImpact();
@@ -205,7 +227,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     final unreadNotifCount = ref.watch(unreadNotificationCountProvider);
-    final dockItems = _buildDockItems(hasUnreadNotif: unreadNotifCount > 0);
+    final dockItems = _buildDockItems();
 
     return Scaffold(
       backgroundColor: OmnimeColors.obsidian,
@@ -217,15 +239,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               HomeDiscoverView(
                 onOpenScheduleTab: () => _selectTab(1),
                 onOpenMoviesTab: () => _selectTab(2),
+                onOpenNotifications: _openNotificationsScreen,
+                unreadNotifCount: unreadNotifCount,
               ),
               const ScheduleView(),
               const MoviesView(),
               NobarRoomsScreen(embeddedInShell: true, isActive: _selectedTab == 3),
-              NotificationsView(
-                isActive: _selectedTab == 4,
-                onOpenScheduleTab: () => _selectTab(1),
-                onOpenMoviesTab: () => _selectTab(2),
-              ),
               ProfileView(
                 onRequestLogout: () => _showLogoutSheet(context),
               ),

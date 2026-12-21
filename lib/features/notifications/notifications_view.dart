@@ -28,11 +28,13 @@ class NotificationsView extends ConsumerStatefulWidget {
     required this.onOpenScheduleTab,
     required this.onOpenMoviesTab,
     this.isActive = true,
+    this.showBackButton = false,
   });
 
   final VoidCallback onOpenScheduleTab;
   final VoidCallback onOpenMoviesTab;
   final bool isActive;
+  final bool showBackButton;
 
   @override
   ConsumerState<NotificationsView> createState() => _NotificationsViewState();
@@ -502,15 +504,47 @@ class _NotificationsViewState extends ConsumerState<NotificationsView> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Notifikasi',
-                      style: TextStyle(
-                        color: OmnimeColors.textPrimary,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.5,
-                        height: 34 / 28,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.showBackButton) ...[
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              Navigator.of(context).maybePop();
+                            },
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.08),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                LucideIcons.chevron_left,
+                                size: 20,
+                                color: OmnimeColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        const Text(
+                          'Notifikasi',
+                          style: TextStyle(
+                            color: OmnimeColors.textPrimary,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.5,
+                            height: 34 / 28,
+                          ),
+                        ),
+                      ],
                     ),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,

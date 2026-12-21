@@ -898,7 +898,8 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                         title: 'Daftar Tersimpan',
                         subtitle: '$savedCount judul ditandai · Sub Indo',
                         actionLabel:
-                            savedItems.isNotEmpty ? 'Urutkan ↕' : null,
+                            savedItems.isNotEmpty ? 'Urutkan' : null,
+                        actionIcon: LucideIcons.arrow_up_down,
                         onAction: _cycleSortMode,
                       ),
                       const SizedBox(height: 12),

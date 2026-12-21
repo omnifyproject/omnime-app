@@ -498,8 +498,19 @@ class MainActivity : FlutterActivity() {
                 "cancelNotification" -> {
                     val id = call.argument<Int>("id")
                     if (id != null) {
+                        DownloadForegroundService.onNotificationCancelled(id)
                         cancelNotificationById(id)
                     }
+                    result.success(true)
+                }
+                "startDownloadForegroundService" -> {
+                    val activeCount = (call.argument<Int>("activeCount") ?: 1).coerceAtLeast(1)
+                    val currentTitle = call.argument<String>("currentTitle")
+                    DownloadForegroundService.start(applicationContext, activeCount, currentTitle)
+                    result.success(true)
+                }
+                "stopDownloadForegroundService" -> {
+                    DownloadForegroundService.stop(applicationContext)
                     result.success(true)
                 }
                 "showPipNotification" -> {
@@ -2027,8 +2038,12 @@ class MainActivity : FlutterActivity() {
                 .setCustomBigContentView(expanded)
         }
 
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(id, builder.build())
+        val built = builder.build()
+        val promoted = !isPaused && DownloadForegroundService.promoteNotification(id, built)
+        if (!promoted) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(id, built)
+        }
         return true
     }
 
