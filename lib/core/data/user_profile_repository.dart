@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/anime_models.dart';
 import '../models/user_profile_models.dart';
@@ -22,6 +23,9 @@ class UserProfileRepository {
   final FirebaseFirestore? _firestore;
   final SupabaseWatchStore? _supabase;
   final Set<String> _verifiedUserDocs = <String>{};
+  final Set<String> _migratingUids = <String>{};
+
+  static const String _migrationFlagPrefix = 'omnime_sb_migrated_v1_';
 
   bool get usesSupabaseWatchStore => _supabase?.isConfigured ?? false;
 
@@ -120,6 +124,76 @@ class UserProfileRepository {
       _verifiedUserDocs.add(user.uid);
     } catch (_) {
       // Gracefully ignore if offline or Firestore rules/database are still being provisioned.
+    }
+
+    if (usesSupabaseWatchStore) {
+      unawaited(migrateFirestoreToSupabaseOnce(user.uid));
+    }
+  }
+
+  /// One-time silent migration of legacy Firestore `saved`, `watch_progress`,
+  /// and `watch_history` into Supabase Postgres (`ignore-duplicates`) so
+  /// existing users keep their bookmarks and history after upgrading.
+  Future<void> migrateFirestoreToSupabaseOnce(String uid) async {
+    final sb = _supabase;
+    if (sb == null || !sb.isConfigured || uid.trim().isEmpty) return;
+    if (!_migratingUids.add(uid)) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final flagKey = '$_migrationFlagPrefix$uid';
+      if (prefs.getBool(flagKey) == true) return;
+
+      final savedCol = _savedCol(uid);
+      final progressCol = _progressCol(uid);
+      final historyCol = _historyCol(uid);
+      if (savedCol == null || progressCol == null || historyCol == null) {
+        return;
+      }
+
+      final results = await Future.wait<QuerySnapshot<Map<String, dynamic>>>([
+        savedCol
+            .orderBy('savedAt', descending: true)
+            .limit(maxSavedAnimeItems)
+            .get(),
+        progressCol
+            .orderBy('updatedAt', descending: true)
+            .limit(maxContinueWatchingItems)
+            .get(),
+        historyCol
+            .orderBy('watchedAt', descending: true)
+            .limit(maxWatchHistoryItems)
+            .get(),
+      ]);
+
+      final savedEntries = results[0]
+          .docs
+          .map(SavedAnimeEntry.fromFirestore)
+          .where((e) => e.id.isNotEmpty)
+          .toList(growable: false);
+      final progressEntries = results[1]
+          .docs
+          .map(WatchProgressEntry.fromFirestore)
+          .where((e) => e.animeId.isNotEmpty)
+          .toList(growable: false);
+      final historyEntries = results[2]
+          .docs
+          .map(WatchHistoryEntry.fromFirestore)
+          .where((e) => e.id.isNotEmpty && e.animeId.isNotEmpty)
+          .toList(growable: false);
+
+      await Future.wait<void>([
+        if (savedEntries.isNotEmpty) sb.importSavedAnime(uid, savedEntries),
+        if (progressEntries.isNotEmpty)
+          sb.importWatchProgress(uid, progressEntries),
+        if (historyEntries.isNotEmpty)
+          sb.importWatchHistory(uid, historyEntries),
+      ]);
+
+      await prefs.setBool(flagKey, true);
+    } catch (_) {
+      // Best-effort: leave flag unset so migration retries cleanly next launch.
+    } finally {
+      _migratingUids.remove(uid);
     }
   }
 

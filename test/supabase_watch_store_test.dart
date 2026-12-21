@@ -276,4 +276,52 @@ void main() {
     expect(emitted.first.animeId, 'dandadan');
     expect(emitted.first.episodeNumber, 3);
   });
+
+  test('batch importers use ignore-duplicates and sanitize poster URLs for Firestore migration', () async {
+    final postedHeaders = <String>[];
+    final postedSaved = <Map<String, dynamic>>[];
+
+    final adapter = _MockPostgrestAdapter((opts) {
+      if (opts.method == 'POST' && opts.uri.path.endsWith('/saved_anime')) {
+        postedHeaders.add(opts.headers['Prefer']?.toString() ?? '');
+        for (final row in (opts.data as List<dynamic>)) {
+          postedSaved.add(Map<String, dynamic>.from(row as Map));
+        }
+        return (statusCode: 201, body: null);
+      }
+      if (opts.method == 'GET' && opts.uri.path.endsWith('/saved_anime')) {
+        return (statusCode: 200, body: postedSaved);
+      }
+      return (statusCode: 200, body: <dynamic>[]);
+    });
+
+    final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 600))
+      ..httpClientAdapter = adapter;
+    final store = SupabaseWatchStore(
+      baseUrl: 'https://demo.supabase.co',
+      anonKey: 'sb_publishable_demo',
+      dio: dio,
+      tokenProvider: ({bool forceRefresh = false}) async => 'valid-jwt',
+    );
+
+    await store.importSavedAnime('uid-1', <SavedAnimeEntry>[
+      SavedAnimeEntry(
+        id: 'legacy-1',
+        title: 'Legacy Anime',
+        posterUrl: 'https://anime.omnifylabs.sbs/proxy/image/legacy1',
+        savedAt: DateTime.utc(2026, 12, 1),
+      ),
+      SavedAnimeEntry(
+        id: 'legacy-2',
+        title: 'Bad Image Anime',
+        posterUrl: 'data:image/png;base64,AAAA',
+        savedAt: DateTime.utc(2026, 12, 2),
+      ),
+    ]);
+
+    expect(postedHeaders, contains('resolution=ignore-duplicates,return=minimal'));
+    expect(postedSaved, hasLength(2));
+    expect(postedSaved[0]['poster_url'], 'https://anime.omnifylabs.sbs/proxy/image/legacy1');
+    expect(postedSaved[1]['poster_url'], isNull);
+  });
 }

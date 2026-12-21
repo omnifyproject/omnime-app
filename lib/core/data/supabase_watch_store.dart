@@ -672,4 +672,132 @@ class SupabaseWatchStore {
     _emitProgress(uid, const <WatchProgressEntry>[]);
     _emitHistory(uid, const <WatchHistoryEntry>[]);
   }
+
+  // ---------------------------------------------------------------------------
+  // One-Time Firestore -> Supabase Batch Importers (ignore-duplicates)
+  // ---------------------------------------------------------------------------
+
+  Future<void> importSavedAnime(
+    String uid,
+    List<SavedAnimeEntry> entries,
+  ) async {
+    if (!isConfigured || entries.isEmpty) return;
+    final rows = entries
+        .where((e) => e.id.trim().isNotEmpty)
+        .take(maxSavedAnimeItems)
+        .map((e) => <String, dynamic>{
+              'user_id': uid,
+              'anime_id': _clampRequiredText(e.id, 200, 'item'),
+              'title': _clampRequiredText(e.title, 300, 'Tanpa Judul'),
+              'poster_url': sanitizeHttpsUrl(e.posterUrl),
+              'type': _clampRequiredText(e.type, 50, 'TV'),
+              'status': _clampRequiredText(e.status, 50, 'Ongoing'),
+              'rating': _clampNullableText(e.rating, 20),
+              'genres': _sanitizeGenres(e.genres),
+              'views': e.views.clamp(0, 2000000000),
+              'current_episode': e.currentEpisode?.clamp(0, 100000),
+              'saved_at': e.savedAt.toUtc().toIso8601String(),
+            })
+        .toList(growable: false);
+    if (rows.isEmpty) return;
+    final res = await _request(
+      'POST',
+      'saved_anime',
+      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,anime_id'},
+      extraHeaders: const <String, String>{
+        'Prefer': 'resolution=ignore-duplicates,return=minimal',
+      },
+      data: rows,
+    );
+    if (_isOk(res)) {
+      await refreshSavedAnime(uid);
+    }
+  }
+
+  Future<void> importWatchProgress(
+    String uid,
+    List<WatchProgressEntry> entries,
+  ) async {
+    if (!isConfigured || entries.isEmpty) return;
+    final rows = entries
+        .where((e) => e.animeId.trim().isNotEmpty)
+        .take(maxContinueWatchingItems)
+        .map((e) {
+          final safeDuration = e.durationSeconds.clamp(1, 86400);
+          final safePosition = e.positionSeconds.clamp(0, safeDuration);
+          final safeEp = e.episodeNumber.clamp(0, 100000);
+          return <String, dynamic>{
+            'user_id': uid,
+            'anime_id': _clampRequiredText(e.animeId, 200, 'item'),
+            'title': _clampRequiredText(e.title, 300, 'Tanpa Judul'),
+            'poster_url': sanitizeHttpsUrl(e.posterUrl),
+            'banner_url': sanitizeHttpsUrl(e.bannerUrl),
+            'episode_number': safeEp,
+            'episode_label': _clampRequiredText(
+              e.episodeLabel,
+              100,
+              safeEp > 0 ? 'EP $safeEp' : 'Movie',
+            ),
+            'position_seconds': safePosition,
+            'duration_seconds': safeDuration,
+            'updated_at': e.updatedAt.toUtc().toIso8601String(),
+          };
+        })
+        .toList(growable: false);
+    if (rows.isEmpty) return;
+    final res = await _request(
+      'POST',
+      'watch_progress',
+      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,anime_id'},
+      extraHeaders: const <String, String>{
+        'Prefer': 'resolution=ignore-duplicates,return=minimal',
+      },
+      data: rows,
+    );
+    if (_isOk(res)) {
+      await refreshContinueWatching(uid);
+    }
+  }
+
+  Future<void> importWatchHistory(
+    String uid,
+    List<WatchHistoryEntry> entries,
+  ) async {
+    if (!isConfigured || entries.isEmpty) return;
+    final rows = entries
+        .where((e) => e.id.trim().isNotEmpty && e.animeId.trim().isNotEmpty)
+        .take(maxWatchHistoryItems)
+        .map((e) {
+          final safeEp = e.episodeNumber.clamp(0, 100000);
+          return <String, dynamic>{
+            'user_id': uid,
+            'entry_id': _clampRequiredText(e.id, 200, 'entry'),
+            'anime_id': _clampRequiredText(e.animeId, 200, 'item'),
+            'title': _clampRequiredText(e.title, 300, 'Tanpa Judul'),
+            'poster_url': sanitizeHttpsUrl(e.posterUrl),
+            'episode_number': safeEp,
+            'episode_label': _clampRequiredText(
+              e.episodeLabel,
+              100,
+              safeEp > 0 ? 'Ep $safeEp' : 'Movie',
+            ),
+            'watched_minutes': e.watchedMinutes.clamp(0, 1440),
+            'watched_at': e.watchedAt.toUtc().toIso8601String(),
+          };
+        })
+        .toList(growable: false);
+    if (rows.isEmpty) return;
+    final res = await _request(
+      'POST',
+      'watch_history',
+      queryParameters: const <String, dynamic>{'on_conflict': 'user_id,entry_id'},
+      extraHeaders: const <String, String>{
+        'Prefer': 'resolution=ignore-duplicates,return=minimal',
+      },
+      data: rows,
+    );
+    if (_isOk(res)) {
+      await refreshWatchHistory(uid);
+    }
+  }
 }
