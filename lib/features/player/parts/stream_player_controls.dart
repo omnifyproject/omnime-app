@@ -762,7 +762,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final sec = _position.inSeconds;
     final totalSec = _duration.inSeconds > 0 ? _duration.inSeconds : 1440;
     final atCompletion = totalSec > 60 && sec / totalSec >= 0.85;
-    if (!force && (sec - _lastSyncedSecond).abs() < 15 &&
+    if (!force && (sec - _lastSyncedSecond).abs() < 60 &&
         (!atCompletion || _session.completedBy != null)) {
       return;
     }

@@ -92,14 +92,20 @@ class UserProfileRepository {
           'updatedAt': FieldValue.serverTimestamp(),
         });
       } else {
-        await docRef.set(<String, dynamic>{
-          'uid': user.uid,
-          'displayName': displayName,
-          'email': email,
-          'photoUrl': photo,
-          'provider': 'google',
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        final existing = snap.data() ?? const <String, dynamic>{};
+        final unchanged = existing['displayName'] == displayName &&
+            existing['email'] == email &&
+            existing['photoUrl'] == photo;
+        if (!unchanged) {
+          await docRef.set(<String, dynamic>{
+            'uid': user.uid,
+            'displayName': displayName,
+            'email': email,
+            'photoUrl': photo,
+            'provider': 'google',
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        }
       }
       _verifiedUserDocs.add(user.uid);
     } catch (_) {
@@ -160,6 +166,10 @@ class UserProfileRepository {
         .handleError((_) {});
   }
 
+  static const int maxSavedAnimeItems = 100;
+  static const int maxContinueWatchingItems = 10;
+  static const int maxWatchHistoryItems = 60;
+
   /// Real-time stream of bookmarked anime from `users/{uid}/saved`.
   Stream<List<SavedAnimeEntry>> watchSavedAnime(String uid) {
     final col = _savedCol(uid);
@@ -167,7 +177,11 @@ class UserProfileRepository {
       return Stream<List<SavedAnimeEntry>>.value(const <SavedAnimeEntry>[]);
     }
 
-    return col.snapshots().map((snapshot) {
+    return col
+        .orderBy('savedAt', descending: true)
+        .limit(maxSavedAnimeItems)
+        .snapshots()
+        .map((snapshot) {
       final list = snapshot.docs
           .map(SavedAnimeEntry.fromFirestore)
           .toList(growable: false);
@@ -175,8 +189,6 @@ class UserProfileRepository {
       return list;
     }).handleError((_) {});
   }
-
-  static const int maxContinueWatchingItems = 10;
 
   /// Real-time stream of continue-watching items from `users/{uid}/watch_progress`,
   /// capped to the 10 most recently watched titles.
@@ -188,7 +200,11 @@ class UserProfileRepository {
       );
     }
 
-    return col.snapshots().map((snapshot) {
+    return col
+        .orderBy('updatedAt', descending: true)
+        .limit(maxContinueWatchingItems)
+        .snapshots()
+        .map((snapshot) {
       final list = snapshot.docs
           .map(WatchProgressEntry.fromFirestore)
           .toList(growable: false);
@@ -204,7 +220,11 @@ class UserProfileRepository {
       return Stream<List<WatchHistoryEntry>>.value(const <WatchHistoryEntry>[]);
     }
 
-    return col.snapshots().map((snapshot) {
+    return col
+        .orderBy('watchedAt', descending: true)
+        .limit(maxWatchHistoryItems)
+        .snapshots()
+        .map((snapshot) {
       final list = snapshot.docs
           .map(WatchHistoryEntry.fromFirestore)
           .toList(growable: false);
