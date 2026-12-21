@@ -14,6 +14,8 @@ import '../../../core/theme/omnime_colors.dart';
 import '../../../core/widgets/liquid_glass.dart';
 import '../../../core/widgets/omnime_artwork.dart';
 import '../../../core/widgets/omnime_toast.dart';
+import '../../nobar/models/nobar_models.dart';
+import '../../nobar/nobar_player_screen.dart';
 import '../providers/player_providers.dart';
 import '../stream_player_screen.dart';
 import 'player_stage_huds.dart';
@@ -113,6 +115,33 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
     final handoff =
         ref.read(floatingPipProvider.notifier).consumeForExpandWithController();
     if (handoff == null) return;
+
+    final rawNobar = handoff.session.nobarArgs;
+    if (rawNobar is NobarPlayerArgs) {
+      final nobarArgs = rawNobar.copyWith(
+        episodeNumber: handoff.session.episodeNumber,
+        adoptedPlayback: handoff.nobar,
+      );
+      final targetPath =
+          '/nobar/room/${Uri.encodeComponent(nobarArgs.roomCode)}';
+      final contextRouter = GoRouter.maybeOf(context);
+      if (contextRouter != null) {
+        contextRouter.push(targetPath, extra: nobarArgs);
+        return;
+      }
+      final nav = Navigator.maybeOf(context);
+      if (nav != null) {
+        nav.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => NobarPlayerScreen(args: nobarArgs),
+          ),
+        );
+        return;
+      }
+      ref.read(goRouterProvider).push(targetPath, extra: nobarArgs);
+      return;
+    }
+
     final args = handoff.session.toPlayerArgs(
       adoptedController: handoff.controller,
     );

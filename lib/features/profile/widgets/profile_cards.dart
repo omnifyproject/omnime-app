@@ -282,157 +282,6 @@ class _ProfileEmptyCard extends StatelessWidget {
   }
 }
 
-class _ContinueWatchingCard extends StatelessWidget {
-  const _ContinueWatchingCard({
-    required this.entry,
-    required this.isPrimary,
-    required this.onTap,
-  });
-
-  final WatchProgressEntry entry;
-  final bool isPrimary;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 244,
-        height: 152,
-        decoration: BoxDecoration(
-          color: OmnimeColors.surfaceCard,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            OmnimeArtwork(
-              imageUrl: entry.bannerUrl ?? entry.posterUrl,
-              fit: BoxFit.cover,
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 102,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      OmnimeColors.obsidian.withValues(alpha: 0.92),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 10,
-              left: 10,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: OmnimeColors.obsidian.withValues(alpha: 0.82),
-                  borderRadius: BorderRadius.circular(9999),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                ),
-                child: Text(
-                  entry.episodeLabel,
-                  style: const TextStyle(
-                    color: OmnimeColors.textPrimary,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 10,
-              right: 10,
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: isPrimary
-                      ? OmnimeColors.primaryBlue
-                      : OmnimeColors.obsidian.withValues(alpha: 0.80),
-                  shape: BoxShape.circle,
-                  border: isPrimary
-                      ? null
-                      : Border.all(
-                          color: Colors.white.withValues(alpha: 0.16),
-                        ),
-                ),
-                alignment: Alignment.center,
-                child: const OmnimePlayIcon(size: 11),
-              ),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: OmnimeColors.textPrimary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      height: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.metaLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFFB8C0D0),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 3,
-              child: Stack(
-                children: [
-                  Container(color: Colors.white.withValues(alpha: 0.18)),
-                  FractionallySizedBox(
-                    widthFactor: entry.progressFactor.clamp(0.06, 1.0),
-                    child: Container(color: OmnimeColors.primaryBlue),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _SavedAnimeRow extends StatelessWidget {
   const _SavedAnimeRow({
     required this.entry,
@@ -584,31 +433,94 @@ class _SavedAnimeRow extends StatelessWidget {
   }
 }
 
-class _RecentHistoryRow extends StatelessWidget {
-  const _RecentHistoryRow({
-    required this.entry,
+class _UnifiedHistoryItem {
+  const _UnifiedHistoryItem({
+    required this.animeId,
+    required this.displayTitle,
+    required this.subtitle,
+    required this.timestamp,
+    this.posterUrl,
+    this.progressFraction,
+    this.isCompleted = false,
+    this.progressEntry,
+    this.historyEntry,
+  });
+
+  factory _UnifiedHistoryItem.fromProgress(WatchProgressEntry entry) {
+    final dur = entry.durationSeconds > 0 ? entry.durationSeconds : 1440;
+    final frac = (entry.positionSeconds / dur).clamp(0.0, 1.0);
+    final mins = entry.positionSeconds ~/ 60;
+    final secs = (entry.positionSeconds % 60).toString().padLeft(2, '0');
+    final epNum = entry.episodeNumber > 0 ? entry.episodeNumber : 1;
+    final diff = DateTime.now().difference(entry.updatedAt);
+    final ago = diff.inMinutes < 1
+        ? 'Baru saja'
+        : diff.inHours < 1
+            ? '${diff.inMinutes} menit lalu'
+            : diff.inDays < 1
+                ? '${diff.inHours} jam lalu'
+                : '${diff.inDays} hari lalu';
+    return _UnifiedHistoryItem(
+      animeId: entry.animeId,
+      displayTitle: '${entry.title} · Episode $epNum',
+      subtitle: 'Lanjut di $mins:$secs · $ago',
+      timestamp: entry.updatedAt,
+      posterUrl: entry.posterUrl ?? entry.bannerUrl,
+      progressFraction: frac,
+      isCompleted: frac >= 0.85,
+      progressEntry: entry,
+    );
+  }
+
+  factory _UnifiedHistoryItem.fromHistory(WatchHistoryEntry entry) {
+    return _UnifiedHistoryItem(
+      animeId: entry.animeId,
+      displayTitle: entry.displayTitle,
+      subtitle: entry.relativeCompletedLabel,
+      timestamp: entry.watchedAt,
+      posterUrl: entry.posterUrl,
+      isCompleted: true,
+      historyEntry: entry,
+    );
+  }
+
+  final String animeId;
+  final String displayTitle;
+  final String subtitle;
+  final DateTime timestamp;
+  final String? posterUrl;
+  final double? progressFraction;
+  final bool isCompleted;
+  final WatchProgressEntry? progressEntry;
+  final WatchHistoryEntry? historyEntry;
+}
+
+class _UnifiedHistoryRow extends StatelessWidget {
+  const _UnifiedHistoryRow({
+    required this.item,
     required this.onTap,
   });
 
-  final WatchHistoryEntry entry;
+  final _UnifiedHistoryItem item;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final frac = item.progressFraction;
     return InkWell(
       onTap: onTap,
       child: SizedBox(
-        height: 70,
+        height: frac != null ? 76 : 70,
         child: Row(
           children: [
             SizedBox(
               width: 74,
-              height: 70,
+              height: frac != null ? 76 : 70,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   OmnimeArtwork(
-                    imageUrl: entry.posterUrl,
+                    imageUrl: item.posterUrl,
                     fit: BoxFit.cover,
                   ),
                   DecoratedBox(
@@ -635,7 +547,7 @@ class _RecentHistoryRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    entry.displayTitle,
+                    item.displayTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -647,14 +559,30 @@ class _RecentHistoryRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    entry.relativeCompletedLabel,
+                    item.subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: OmnimeColors.textMuted,
+                    style: TextStyle(
+                      color: item.isCompleted
+                          ? OmnimeColors.textMuted
+                          : OmnimeColors.accentBlue,
                       fontSize: 11.5,
                     ),
                   ),
+                  if (frac != null) ...[
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: frac,
+                        minHeight: 3,
+                        backgroundColor: Colors.white.withValues(alpha: 0.12),
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          OmnimeColors.primaryBlue,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

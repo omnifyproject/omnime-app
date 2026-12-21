@@ -10,13 +10,19 @@ import '../models/user_profile_models.dart';
 /// Cloud Firestore service layer for Omnime user profile, saved anime,
 /// continue-watching progress, and completed watch history.
 class UserProfileRepository {
-  UserProfileRepository();
+  UserProfileRepository({this._firestore});
 
+  final FirebaseFirestore? _firestore;
   final Set<String> _verifiedUserDocs = <String>{};
 
-  bool get isReady => Firebase.apps.isNotEmpty;
+  // User-document checks and retries can finish out of order. Only the newest
+  // request may change the shared progress document for a given account/title.
+  final _latestProgressWrite = <(String, String), Object>{};
 
-  FirebaseFirestore? get _db => isReady ? FirebaseFirestore.instance : null;
+  bool get isReady => _firestore != null || Firebase.apps.isNotEmpty;
+
+  FirebaseFirestore? get _db =>
+      _firestore ?? (isReady ? FirebaseFirestore.instance : null);
 
   DocumentReference<Map<String, dynamic>>? _userDoc(String uid) =>
       _db?.collection('users').doc(uid);
@@ -203,7 +209,7 @@ class UserProfileRepository {
           .map(WatchHistoryEntry.fromFirestore)
           .toList(growable: false);
       list.sort((a, b) => b.watchedAt.compareTo(a.watchedAt));
-      return list.take(25).toList(growable: false);
+      return list;
     }).handleError((_) {});
   }
 
@@ -234,6 +240,31 @@ class UserProfileRepository {
     final docId = safeDocId(animeId);
     if (col == null || docId.isEmpty) return;
     await col.doc(docId).delete();
+  }
+
+  /// Minutes earned after completion must not recreate active progress.
+  Future<void> addWatchMinutes({
+    required String uid,
+    required int deltaWatchedMinutes,
+  }) async {
+    final delta = deltaWatchedMinutes.clamp(0, 1440);
+    if (delta == 0 || uid.trim().isEmpty) return;
+    final userDoc = _userDoc(uid);
+    if (userDoc == null || !await _ensureUserDocExistsForCounterUpdate(uid)) {
+      throw StateError('Watch counter unavailable');
+    }
+    final update = <String, dynamic>{
+      'totalWatchMinutes': FieldValue.increment(delta),
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    try {
+      await userDoc.update(update);
+    } on FirebaseException catch (e) {
+      if (e.code != 'not-found') rethrow;
+      _verifiedUserDocs.remove(uid);
+      if (!await _ensureUserDocExistsForCounterUpdate(uid)) rethrow;
+      await userDoc.update(update);
+    }
   }
 
   /// Saves active playback progress to `users/{uid}/watch_progress/{animeId}`
@@ -267,43 +298,40 @@ class UserProfileRepository {
       ..['durationSeconds'] = safeDuration
       ..['positionSeconds'] = safePosition;
 
-    if (safeDelta > 0 && db != null && userDoc != null) {
-      final userDocReady = await _ensureUserDocExistsForCounterUpdate(uid);
-      if (userDocReady) {
-        try {
-          final batch = db.batch();
-          batch.set(col.doc(docId), progressData);
-          batch.update(userDoc, <String, dynamic>{
-            'totalWatchMinutes': FieldValue.increment(safeDelta),
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-          await batch.commit();
-          unawaited(_pruneExcessContinueWatching(uid));
-          return;
-        } on FirebaseException catch (e) {
-          if (e.code == 'not-found') {
-            _verifiedUserDocs.remove(uid);
-            final recreated = await _ensureUserDocExistsForCounterUpdate(uid);
-            if (recreated) {
-              final retryBatch = db.batch();
-              retryBatch.set(col.doc(docId), progressData);
-              retryBatch.update(userDoc, <String, dynamic>{
-                'totalWatchMinutes': FieldValue.increment(safeDelta),
-                'updatedAt': FieldValue.serverTimestamp(),
-              });
-              await retryBatch.commit();
-              unawaited(_pruneExcessContinueWatching(uid));
-              return;
+    final key = (uid, docId);
+    final token = _latestProgressWrite[key] = Object();
+    try {
+      if (safeDelta > 0 && db != null && userDoc != null) {
+        for (var attempt = 0; attempt < 2; attempt++) {
+          final ready = await _ensureUserDocExistsForCounterUpdate(uid);
+          if (_latestProgressWrite[key] != token) {
+            if (ready) {
+              await addWatchMinutes(uid: uid, deltaWatchedMinutes: safeDelta);
             }
-          } else {
-            rethrow;
+            return;
+          }
+          if (!ready) break;
+          try {
+            final batch = db.batch();
+            batch.set(col.doc(docId), progressData);
+            batch.update(userDoc, <String, dynamic>{
+              'totalWatchMinutes': FieldValue.increment(safeDelta),
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+            await batch.commit();
+            unawaited(_pruneExcessContinueWatching(uid));
+            return;
+          } on FirebaseException catch (e) {
+            if (attempt != 0 || e.code != 'not-found') rethrow;
+            _verifiedUserDocs.remove(uid);
           }
         }
       }
+      await col.doc(docId).set(progressData);
+      unawaited(_pruneExcessContinueWatching(uid));
+    } finally {
+      if (_latestProgressWrite[key] == token) _latestProgressWrite.remove(key);
     }
-
-    await col.doc(docId).set(progressData);
-    unawaited(_pruneExcessContinueWatching(uid));
   }
 
   /// Keeps only the 10 most recent entries in `users/{uid}/watch_progress`.
@@ -356,7 +384,6 @@ class UserProfileRepository {
 
     final safeEp = episodeNumber.clamp(0, 100000);
     final safeMinutes = watchedMinutes.clamp(0, 1440);
-    final userDocReady = await _ensureUserDocExistsForCounterUpdate(uid);
     final rawHistoryId = '${docId}_ep_$safeEp';
     final historyId = rawHistoryId.length > 200
         ? rawHistoryId.substring(0, 200)
@@ -376,10 +403,14 @@ class UserProfileRepository {
       'watchedAt': FieldValue.serverTimestamp(),
     };
 
+    final key = (uid, docId);
+    final token = _latestProgressWrite[key] = Object();
     Future<void> commitCompletion({required bool includeUserStats}) async {
       final batch = db.batch();
       batch.set(historyDoc, historyPayload);
-      batch.delete(progressCol.doc(docId));
+      if (_latestProgressWrite[key] == token) {
+        batch.delete(progressCol.doc(docId));
+      }
       if (includeUserStats) {
         batch.update(userDoc, <String, dynamic>{
           'watchedCount': FieldValue.increment(1),
@@ -390,6 +421,7 @@ class UserProfileRepository {
       await batch.commit();
     }
 
+    final userDocReady = await _ensureUserDocExistsForCounterUpdate(uid);
     try {
       await commitCompletion(includeUserStats: userDocReady);
     } on FirebaseException catch (e) {
@@ -400,6 +432,8 @@ class UserProfileRepository {
       } else {
         rethrow;
       }
+    } finally {
+      if (_latestProgressWrite[key] == token) _latestProgressWrite.remove(key);
     }
   }
 
@@ -449,5 +483,64 @@ class UserProfileRepository {
       db,
       snap.docs.map((d) => d.reference).toList(growable: false),
     );
+  }
+
+  /// Records watched anime genres into `users/{uid}` (`genreCounts` + `favoriteGenre`)
+  /// so favorite genre stays synced across devices via Cloud Firestore.
+  Future<void> recordWatchedGenres({
+    required String uid,
+    required Iterable<String> genres,
+  }) async {
+    final db = _db;
+    final userDoc = _userDoc(uid);
+    if (db == null || userDoc == null) return;
+    final cleanGenres = genres
+        .map((g) => g.trim())
+        .where((g) => g.isNotEmpty && g.length <= 64)
+        .take(10)
+        .toList(growable: false);
+    if (cleanGenres.isEmpty) return;
+
+    final ready = await _ensureUserDocExistsForCounterUpdate(uid);
+    if (!ready) return;
+
+    try {
+      await db.runTransaction<void>((tx) async {
+        final snap = await tx.get(userDoc);
+        if (!snap.exists) return;
+        final existing = snap.data()?['genreCounts'];
+        final counts = <String, int>{};
+        if (existing is Map) {
+          existing.forEach((key, value) {
+            if (key is! String || value is! num || !value.isFinite) return;
+            final k = key.trim();
+            final v = value.toInt();
+            if (k.isNotEmpty && k.length <= 64 && v > 0) {
+              counts[k] = v;
+            }
+          });
+        }
+
+        for (final genre in cleanGenres) {
+          final count = counts[genre] ?? 0;
+          if (count < 0x7fffffffffffffff) counts[genre] = count + 1;
+        }
+
+        // Keep map strictly bounded to 40 top genres (matching firestore.rules).
+        final sorted = counts.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        final bounded = <String, int>{
+          for (final entry in sorted.take(40)) entry.key: entry.value,
+        };
+
+        tx.update(userDoc, <String, dynamic>{
+          'genreCounts': bounded,
+          'favoriteGenre': sorted.first.key,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (_) {
+      // Best-effort sync; never interrupt video playback.
+    }
   }
 }

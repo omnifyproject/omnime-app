@@ -872,15 +872,26 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
                                           ),
                                         ),
                                       ),
-                                      child: Text(
-                                        _sortNewestFirst
-                                            ? 'Terbaru ↕'
-                                            : 'Terlama ↕',
-                                        style: const TextStyle(
-                                          color: OmnimeColors.textPrimary,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            _sortNewestFirst
+                                                ? 'Terbaru'
+                                                : 'Terlama',
+                                            style: const TextStyle(
+                                              color: OmnimeColors.textPrimary,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          const Icon(
+                                            LucideIcons.arrow_up_down,
+                                            size: 13,
+                                            color: OmnimeColors.textSecondary,
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),

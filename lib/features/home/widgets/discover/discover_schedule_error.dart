@@ -76,15 +76,6 @@ class DiscoverScheduleSelectorSection extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: OmnimeColors.primaryBlue,
                           borderRadius: BorderRadius.circular(9999),
-                          boxShadow: [
-                            BoxShadow(
-                              color: OmnimeColors.primaryBlue.withValues(
-                                alpha: 0.35,
-                              ),
-                              blurRadius: 10,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
                         ),
                       ),
                     ),

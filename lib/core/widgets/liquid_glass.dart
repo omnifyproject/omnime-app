@@ -37,7 +37,8 @@ class LiquidGlassSurface extends StatefulWidget {
     this.dispersion = 0.55,
     this.tintAlpha = 0.28,
     this.showShadow = true,
-    this.enableRefractionShader = true,
+    // Native ImageFilter.blur avoids Impeller OpenGL ES UV-flip ghosting across Android GPUs.
+    this.enableRefractionShader = false,
   });
 
   final Widget child;
@@ -58,6 +59,8 @@ class LiquidGlassSurface extends StatefulWidget {
 
 class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
   ui.FragmentShader? _shader;
+  ui.ImageFilter? _cachedBlurFilter;
+  double? _cachedBlurSigma;
 
   @override
   void initState() {
@@ -83,10 +86,16 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
   ui.ImageFilter _buildFilter(double dpr) {
     final shader = widget.enableRefractionShader ? _shader : null;
     if (shader == null || !ui.ImageFilter.isShaderFilterSupported) {
-      return ui.ImageFilter.blur(
-        sigmaX: widget.blurSigma * 2.0,
-        sigmaY: widget.blurSigma * 2.0,
-      );
+      final sigma = (widget.blurSigma * 2.2).clamp(6.0, 20.0);
+      if (_cachedBlurFilter == null || _cachedBlurSigma != sigma) {
+        _cachedBlurSigma = sigma;
+        _cachedBlurFilter = ui.ImageFilter.blur(
+          sigmaX: sigma,
+          sigmaY: sigma,
+          tileMode: ui.TileMode.clamp,
+        );
+      }
+      return _cachedBlurFilter!;
     }
 
     final radiusPx = (widget.borderRadius.topLeft.x * dpr).clamp(4.0, 200.0);
@@ -308,23 +317,30 @@ class OmnimeGlassSheetFrame extends StatelessWidget {
             child: ClipRRect(
               borderRadius: topRadius,
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                filter: ui.ImageFilter.blur(
+                  sigmaX: 24,
+                  sigmaY: 24,
+                  tileMode: ui.TileMode.clamp,
+                ),
                 child: CustomPaint(
                   foregroundPainter: _SheetTopRimPainter(
                     radius: 28,
-                    color: Colors.white.withValues(alpha: 0.16),
+                    color: Colors.white.withValues(alpha: 0.28),
                     sideColor: isWide
-                        ? Colors.white.withValues(alpha: 0.08)
+                        ? Colors.white.withValues(alpha: 0.14)
                         : Colors.transparent,
                   ),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
+                      color: const Color(0xFF121724).withValues(alpha: 0.68),
                       gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
+                        begin: const Alignment(-0.22, -1.0),
+                        end: const Alignment(0.24, 1.0),
+                        stops: const [0.0, 0.45, 1.0],
                         colors: [
-                          const Color(0xFF151A26).withValues(alpha: 0.90),
-                          const Color(0xFF0E121C).withValues(alpha: 0.96),
+                          Colors.white.withValues(alpha: 0.12),
+                          const Color(0xFF141B2B).withValues(alpha: 0.56),
+                          const Color(0xFF0E131F).withValues(alpha: 0.78),
                         ],
                       ),
                     ),
@@ -495,7 +511,7 @@ Future<T?> showOmnimeGlassSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: 0.55),
+    barrierColor: Colors.black.withValues(alpha: 0.42),
     isScrollControlled: true,
     isDismissible: isDismissible,
     enableDrag: enableDrag,

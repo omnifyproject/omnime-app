@@ -95,7 +95,7 @@ class MainActivity : FlutterActivity() {
             .joinToString("") { "%02x".format(it) }
 
         private val safeNotificationRouteRegex = Regex(
-            "^/(downloads|schedule|notifications|home|anime/[A-Za-z0-9._~%-]+|watch/[A-Za-z0-9._~%-]+)$"
+            "^/(downloads|schedule|notifications|home|latest|anime/[A-Za-z0-9._~%-]+|watch/[A-Za-z0-9._~%-]+(\\?ep=[0-9]{1,5})?)$"
         )
 
         private const val REQ_CODE_POST_NOTIFICATIONS = 9042
@@ -183,11 +183,22 @@ class MainActivity : FlutterActivity() {
         if (route.isNullOrEmpty()) {
             // Fallback for FCM background notification taps carrying data["route"] or data["anime_id"].
             route = intent.getStringExtra("route")?.trim()
-        }
-        if (route.isNullOrEmpty()) {
             val animeId = intent.getStringExtra("anime_id")?.trim()
             if (!animeId.isNullOrEmpty()) {
-                route = "/anime/${Uri.encode(animeId)}"
+                val id = Uri.encode(animeId)
+                val detail = "/anime/$id"
+                if (route.isNullOrEmpty()) route = detail
+                val category = intent.getStringExtra("category")?.trim()
+                if (route == detail && category == "episode_release") {
+                    if (animeId == "." || animeId.contains("..") ||
+                        animeId.any { it in "/\\%" || it.isWhitespace() || it < ' ' }
+                    ) return null
+                    val episode = intent.getStringExtra("episode")?.trim().orEmpty()
+                    if (episode.matches(Regex("[0-9]{1,5}"))) {
+                        val number = episode.toInt()
+                        if (number > 0) route = "/watch/$id?ep=$number"
+                    }
+                }
             }
         }
         if (route.isNullOrEmpty()) return null
@@ -283,6 +294,55 @@ class MainActivity : FlutterActivity() {
                 "openPipPermissionSettings" -> {
                     openPipPermissionSettingsScreen()
                     result.success(true)
+                }
+                "getAppVersion" -> {
+                    try {
+                        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(
+                                packageName,
+                                PackageManager.PackageInfoFlags.of(0)
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
+                        val versionName = pkgInfo.versionName ?: ""
+                        val buildNumber = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            pkgInfo.longVersionCode.toString()
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pkgInfo.versionCode.toString()
+                        }
+                        result.success(
+                            mapOf(
+                                "version" to versionName,
+                                "buildNumber" to buildNumber
+                            )
+                        )
+                    } catch (_: Throwable) {
+                        result.success(null)
+                    }
+                }
+                "openExternalUrl" -> {
+                    val rawUrl = call.argument<String>("url")?.trim() ?: ""
+                    val uri = try {
+                        Uri.parse(rawUrl)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (uri == null || uri.scheme?.lowercase() != "https" || uri.host.isNullOrBlank()) {
+                        result.success(false)
+                    } else {
+                        try {
+                            val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(viewIntent)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
                 }
                 else -> result.notImplemented()
             }

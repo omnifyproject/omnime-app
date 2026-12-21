@@ -16,6 +16,7 @@ import '../../core/widgets/omnime_shimmer.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../detail/anime_detail_screen.dart';
 import '../home/providers/home_providers.dart';
+import '../player/stream_player_screen.dart';
 import 'models/notification_item.dart';
 import 'providers/notifications_providers.dart';
 
@@ -182,6 +183,17 @@ class _NotificationsViewState extends ConsumerState<NotificationsView> {
 
     final anime = item.animeItem;
     if (anime != null && anime.id.trim().isNotEmpty) {
+      if (item.category == NotificationCategory.episodeRelease &&
+          (anime.currentEpisode ?? 0) > 0) {
+        unawaited(
+          openAnimePlayback(
+            context,
+            anime,
+            explicitEpisodeNumber: anime.currentEpisode,
+          ),
+        );
+        return;
+      }
       _openAnimeDetail(anime);
       return;
     }
@@ -256,6 +268,13 @@ class _NotificationsViewState extends ConsumerState<NotificationsView> {
         final bannerUrl =
             await NotificationTraySync.resolveBannerUrl(repo, latestItem);
         final animeId = latestItem.animeItem?.id.trim() ?? '';
+        final epNum = latestItem.animeItem?.currentEpisode ?? 0;
+        final notifRoute = animeId.isEmpty
+            ? null
+            : (latestItem.category == NotificationCategory.episodeRelease &&
+                    epNum > 0
+                ? '/watch/${Uri.encodeComponent(animeId)}?ep=$epNum'
+                : '/anime/${Uri.encodeComponent(animeId)}');
         await SystemNotificationService.showNotification(
           stableKey: latestItem.id,
           title: latestItem.title,
@@ -263,9 +282,7 @@ class _NotificationsViewState extends ConsumerState<NotificationsView> {
           subText: _subTextFor(latestItem.category),
           posterUrl: latestItem.posterUrl,
           bannerUrl: bannerUrl,
-          route: animeId.isNotEmpty
-              ? '/anime/${Uri.encodeComponent(animeId)}'
-              : null,
+          route: notifRoute,
           force: true,
         );
       }());

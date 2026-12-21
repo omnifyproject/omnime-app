@@ -44,8 +44,8 @@ void showOmnimeToast(
       onDismissed: () {
         if (_activeToastEntry == entry) {
           _activeToastEntry = null;
+          entry.remove();
         }
-        entry.remove();
       },
     ),
   );

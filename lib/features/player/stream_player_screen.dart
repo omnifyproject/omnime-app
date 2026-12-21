@@ -34,7 +34,12 @@ import '../downloads/models/download_item.dart';
 import '../downloads/providers/downloads_providers.dart';
 import '../downloads/widgets/download_episode_sheet.dart';
 import '../home/providers/home_providers.dart';
+import '../nobar/models/nobar_models.dart';
+import '../nobar/nobar_player_screen.dart';
+import '../nobar/services/nobar_api_service.dart';
+import '../nobar/widgets/nobar_sheets.dart';
 import '../profile/providers/profile_providers.dart';
+import '../profile/services/watch_stats_service.dart';
 import '../settings/providers/settings_providers.dart';
 import 'models/stream_models.dart';
 import 'providers/player_providers.dart';
@@ -177,6 +182,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   int? _selectedEpisodeRangeIndex;
 
   final ValueNotifier<double> _pullOffset = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> _playbackClockTick = ValueNotifier<int>(0);
   final ScrollController _episodeStripController = ScrollController();
   bool _manualRefreshing = false;
   bool _isPointerDown = false;
@@ -200,6 +206,13 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   Duration _duration = const Duration(seconds: 1634);
   Duration _buffered = const Duration(seconds: 620);
   double _playbackSpeed = 1.0;
+  bool _isHoldingFastSpeed = false;
+  double _speedBeforeHold = 1.0;
+
+  late final PlaybackContinuity _session;
+  SleepTimerMode get _sleepTimerMode => _session.sleepMode;
+  DateTime? get _sleepEndsAt => _session.sleepEndsAt;
+  Timer? _sleepTimer;
 
   String _selectedQuality = '';
   String _selectedServerId = '';
@@ -214,7 +227,8 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
 
   String? _streamErrorMessage;
 
-  bool _autoNextDismissed = false;
+  bool get _autoNextDismissed => _session.autoNextDismissed;
+  set _autoNextDismissed(bool value) => _session.autoNextDismissed = value;
   int _autoNextCountdown = 5;
   Timer? _autoNextTimer;
 
@@ -247,12 +261,12 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   double _dragToPipOffset = 0.0;
   bool _isDraggingToPip = false;
   int _lastSyncedSecond = -999;
-  bool _recordedCompletion = false;
   DateTime? _lastWatchTickAt;
   int _pendingWatchedSeconds = 0;
-  int _syncedSessionMinutes = 0;
   int _videoSurfaceVersion = 0;
   int _pendingSwapToken = 0;
+  int _pauseGeneration = 0;
+  DateTime? _lastManualRetryAt;
   UserProfileRepository? _cachedProfileRepo;
   String? _cachedUid;
   AnimeDetail? _cachedDetail;
@@ -283,10 +297,15 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     );
     _isLandscape = widget.args.startLandscape;
 
+    _session = widget.args.continuity ?? PlaybackContinuity();
+    _session.onSleep = _triggerSleepTimerPause;
+    if (_sleepEndsAt != null) _startSleepDisplay();
     final adopted = widget.args.adoptedController;
     if (adopted != null && adopted.value.isInitialized) {
       _videoController = adopted;
       _hasAdoptedController = true;
+      _selectedQuality = widget.args.adoptedQuality ?? '';
+      _playbackSpeed = adopted.value.playbackSpeed;
       _position = adopted.value.position;
       if (adopted.value.duration > Duration.zero) {
         _duration = adopted.value.duration;
@@ -332,19 +351,20 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     }
   }
 
+  Future<void> _pauseForCoverage() async {
+    _isRouteCovered = true;
+    _pauseGeneration++;
+    _autoNextTimer?.cancel();
+    _autoNextTimer = null;
+    _mutate(() => _isPlaying = false);
+    final vc = _videoController;
+    if (vc != null && vc.value.isPlaying) await vc.pause();
+  }
+
   @override
   void didPushNext() {
-    // Another route (e.g. /downloads from a notification tap, or /anime detail)
-    // was pushed above this player: immediately pause audio/video and disable
-    // native auto-PiP so leaving the app from that screen never enters PiP.
-    _isRouteCovered = true;
-    final vc = _videoController;
-    if (vc != null && vc.value.isPlaying) {
-      unawaited(vc.pause());
-    }
-    if (mounted && _isPlaying) {
-      setState(() => _isPlaying = false);
-    }
+    // Disable native auto-PiP so leaving the app from another route never enters PiP.
+    unawaited(_pauseForCoverage());
     if (_isLandscape) {
       _isLandscape = false;
       _restorePortraitOrientation();
@@ -374,7 +394,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
       final notifier = _offlineBannerCountNotifier;
       if (notifier != null) {
         Future.microtask(() {
-          if (notifier.state > 0) {
+          if (notifier.mounted && notifier.state > 0) {
             notifier.state = notifier.state - 1;
           }
         });
@@ -387,10 +407,13 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     _resolutionToastTimer?.cancel();
     _lockPromptTimer?.cancel();
     _autoNextTimer?.cancel();
+    _sleepTimer?.cancel();
+    if (!_handedOffToPip) _session.close();
     _gestureHudTimer?.cancel();
     _doubleTapTimer?.cancel();
     _bufferStallTimer?.cancel();
     _pullOffset.dispose();
+    _playbackClockTick.dispose();
     _episodeStripController.dispose();
     _persistProgressToFirestore(force: true, fromDispose: true);
     _disposeVideoController();

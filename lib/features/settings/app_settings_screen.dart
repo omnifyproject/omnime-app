@@ -6,7 +6,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/auth/auth_service.dart';
 import '../../core/data/home_cache_store.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/theme/omnime_colors.dart';
+import '../../core/widgets/app_update_sheet.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../downloads/downloads_screen.dart';
@@ -33,6 +35,51 @@ class AppSettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
+  bool _checkingAppUpdate = false;
+
+  Future<void> _checkAppUpdateManually() async {
+    if (_checkingAppUpdate) return;
+    HapticFeedback.lightImpact();
+    setState(() => _checkingAppUpdate = true);
+    try {
+      final result = await AppUpdateService.checkForUpdate(manual: true);
+      if (!mounted) return;
+      switch (result.status) {
+        case AppUpdateCheckStatus.updateAvailable:
+          if (result.info != null) {
+            await showAppUpdateSheet(
+              context,
+              info: result.info!,
+              allowSkip: false,
+            );
+          }
+        case AppUpdateCheckStatus.upToDate:
+          final ver = result.currentVersion;
+          showOmnimeToast(
+            context,
+            message: ver != null && ver.isNotEmpty
+                ? 'Omnime sudah versi terbaru (v$ver)'
+                : 'Omnime sudah versi terbaru',
+            icon: LucideIcons.circle_check,
+            tone: OmnimeToastTone.success,
+          );
+        case AppUpdateCheckStatus.throttledOrSkipped:
+          break;
+        case AppUpdateCheckStatus.failed:
+          showOmnimeToast(
+            context,
+            message: result.errorMessage ?? 'Gagal memeriksa pembaruan',
+            icon: LucideIcons.wifi_off,
+            tone: OmnimeToastTone.warning,
+          );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _checkingAppUpdate = false);
+      }
+    }
+  }
+
   void _openQualityPicker(DefaultVideoQuality current) {
     HapticFeedback.lightImpact();
     showOmnimeGlassSheet<void>(
@@ -744,14 +791,33 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
                     const SizedBox(height: 8),
                     _SettingsGroupCard(
                       children: [
-                        const _SettingsInfoRow(
+                        _SettingsInfoRow(
                           title: 'Versi Aplikasi',
-                          value: '1.0.0',
+                          value: _checkingAppUpdate
+                              ? 'Memeriksa...'
+                              : '${ref.watch(appVersionProvider).maybeWhen(data: (v) => v, orElse: () => '...')} ›',
+                          valueColor: OmnimeColors.accentBlue,
+                          onTap: _checkAppUpdateManually,
                         ),
                         const _SettingsDivider(),
-                        const _SettingsInfoRow(
-                          title: 'Sumber Katalog',
-                          value: 'OmnifyAnime v1.3.0',
+                        _SettingsInfoRow(
+                          title: 'Sumber API',
+                          value:
+                              '${ref.watch(apiVersionProvider).maybeWhen(data: (v) => v, orElse: () => 'OmnifyAnime')} ›',
+                          valueColor: OmnimeColors.accentBlue,
+                          onTap: () async {
+                            HapticFeedback.lightImpact();
+                            final ok =
+                                await openExternalHttpsUrl(kOmnifyApiPublicUrl);
+                            if (!ok && context.mounted) {
+                              showOmnimeToast(
+                                context,
+                                message: 'Gagal membuka halaman API',
+                                icon: LucideIcons.circle_alert,
+                                tone: OmnimeToastTone.error,
+                              );
+                            }
+                          },
                         ),
                         const _SettingsDivider(),
                         const _SettingsInfoRow(
@@ -887,20 +953,20 @@ class _SettingsGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: OmnimeColors.surfaceCard,
-        borderRadius: BorderRadius.circular(18),
-      ),
       foregroundDecoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: Colors.white.withValues(alpha: 0.08),
         ),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: children,
+      child: Material(
+        color: OmnimeColors.surfaceCard,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: children,
+        ),
       ),
     );
   }

@@ -56,13 +56,15 @@ class PlayerResolutionSwitchHud extends StatelessWidget {
         child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.4,
-              color: OmnimeColors.accentBlue,
-              backgroundColor: Color(0x33FFFFFF),
+          const RepaintBoundary(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: OmnimeColors.accentBlue,
+                backgroundColor: Color(0x33FFFFFF),
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -935,13 +937,15 @@ class PlayerBufferingHud extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SizedBox(
-              width: 19,
-              height: 19,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.2,
-                color: OmnimeColors.accentBlue,
-                backgroundColor: Color(0x33FFFFFF),
+            const RepaintBoundary(
+              child: SizedBox(
+                width: 19,
+                height: 19,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: OmnimeColors.accentBlue,
+                  backgroundColor: Color(0x33FFFFFF),
+                ),
               ),
             ),
             const SizedBox(width: 11),
@@ -1207,6 +1211,149 @@ class _PlayerDoubleTapSeekOverlayState extends State<PlayerDoubleTapSeekOverlay>
                 ],
               );
             },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Animated Liquid Glass pill shown while holding the video stage for 2x speed.
+class PlayerFastForwardPill extends StatefulWidget {
+  const PlayerFastForwardPill({
+    super.key,
+    required this.visible,
+    this.speedLabel = '2x',
+  });
+
+  final bool visible;
+  final String speedLabel;
+
+  @override
+  State<PlayerFastForwardPill> createState() => _PlayerFastForwardPillState();
+}
+
+class _PlayerFastForwardPillState extends State<PlayerFastForwardPill>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _chevronCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _chevronCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 780),
+    );
+    if (widget.visible) {
+      _chevronCtrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PlayerFastForwardPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible && !_chevronCtrl.isAnimating) {
+      _chevronCtrl.repeat();
+    } else if (!widget.visible && _chevronCtrl.isAnimating) {
+      _chevronCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _chevronCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedSlide(
+        duration: const Duration(milliseconds: 190),
+        curve: Curves.easeOutCubic,
+        offset: widget.visible ? Offset.zero : const Offset(0, -0.35),
+        child: AnimatedScale(
+          duration: const Duration(milliseconds: 190),
+          curve: Curves.easeOutCubic,
+          scale: widget.visible ? 1.0 : 0.90,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 170),
+            curve: Curves.easeOutCubic,
+            opacity: widget.visible ? 1.0 : 0.0,
+            child: LiquidGlassSurface(
+              borderRadius: BorderRadius.circular(999),
+              blurSigma: 6.0,
+              tintAlpha: 0.44,
+              tintColor: const Color(0x8A0B0F1A),
+              borderWidth: 1.15,
+              showShadow: false,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 7,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Kecepatan: ${widget.speedLabel}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.1,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  RepaintBoundary(
+                    child: AnimatedBuilder(
+                      animation: _chevronCtrl,
+                      builder: (context, _) {
+                        final t = _chevronCtrl.value;
+                        double wave(double phase) {
+                          final shifted = (t - phase) % 1.0;
+                          if (shifted < 0.45) return shifted / 0.45;
+                          if (shifted < 0.9) return (0.9 - shifted) / 0.45;
+                          return 0.0;
+                        }
+
+                        final a1 = 0.35 + 0.65 * wave(0.0);
+                        final a2 = 0.35 + 0.65 * wave(0.24);
+                        final dx = (t < 0.5 ? t * 2 : (1.0 - t) * 2) * 2.2;
+
+                        return Transform.translate(
+                          offset: Offset(dx, 0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Opacity(
+                                opacity: a1.clamp(0.3, 1.0),
+                                child: const Icon(
+                                  LucideIcons.chevron_right,
+                                  size: 13.5,
+                                  color: OmnimeColors.accentBlue,
+                                ),
+                              ),
+                              Transform.translate(
+                                offset: const Offset(-5, 0),
+                                child: Opacity(
+                                  opacity: a2.clamp(0.3, 1.0),
+                                  child: const Icon(
+                                    LucideIcons.chevron_right,
+                                    size: 13.5,
+                                    color: OmnimeColors.accentBlue,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

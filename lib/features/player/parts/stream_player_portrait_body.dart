@@ -147,6 +147,114 @@ extension _StreamPlayerPortraitBody on _StreamPlayerScreenState {
                                 _buildStreamDownloadButton(detail),
                                 const SizedBox(width: 8),
                                 GestureDetector(
+                                  onTap: () async {
+                                    HapticFeedback.lightImpact();
+                                    final created = await showCreateNobarSheet(
+                                      context,
+                                      initialAnime: detail.toAnimeItem(),
+                                      initialEpisodeNumber: _currentEpisodeNumber,
+                                    );
+                                    if (created == null || !mounted) return;
+                                    final user = ref.read(authStateProvider).value ??
+                                        ref.read(authServiceProvider).currentUser;
+                                    final hostName =
+                                        (user?.displayName?.trim().isNotEmpty == true)
+                                            ? user!.displayName!.trim()
+                                            : 'Penonton';
+                                    try {
+                                      final isMovie = created.anime.type
+                                          .toLowerCase()
+                                          .contains('movie');
+                                      final room = await ref
+                                          .read(nobarApiServiceProvider)
+                                          .createRoom(
+                                            hostName: hostName,
+                                            roomName: created.roomName,
+                                            animeId: created.anime.id,
+                                            animeTitle: created.anime.title,
+                                            episodeNumber: created.episodeNumber,
+                                            privacy: created.privacy,
+                                            category: isMovie ? 'movie' : 'ongoing',
+                                            posterUrl: created.anime.posterUrl,
+                                            bannerUrl: created.anime.bannerUrl ??
+                                                created.anime.posterUrl,
+                                          );
+                                      if (!mounted) return;
+                                      final nobarArgs = NobarPlayerArgs(
+                                        roomCode: room.code,
+                                        roomName: room.roomName,
+                                        animeId: room.animeId,
+                                        animeTitle: room.animeTitle,
+                                        episodeNumber: room.episodeNumber,
+                                        hostName: room.hostName,
+                                        initialRole: NobarRole.host,
+                                        privacy: room.privacy,
+                                        viewerCount: 1,
+                                        posterUrl: room.posterUrl,
+                                        bannerUrl: room.bannerUrl,
+                                      );
+                                      try {
+                                        await _pauseForCoverage();
+                                        if (!mounted) return;
+                                        final router = GoRouter.maybeOf(context);
+                                        if (router != null) {
+                                          await router.push<void>(
+                                            '/nobar/room/${Uri.encodeComponent(nobarArgs.roomCode)}',
+                                            extra: nobarArgs,
+                                          );
+                                        } else {
+                                          await Navigator.of(context).push<void>(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  NobarPlayerScreen(args: nobarArgs),
+                                            ),
+                                          );
+                                        }
+                                      } finally {
+                                        _isRouteCovered = false;
+                                      }
+                                    } on NobarApiException catch (e) {
+                                      if (!mounted) return;
+                                      showOmnimeToast(
+                                        context,
+                                        message: e.message,
+                                        icon: LucideIcons.circle_alert,
+                                        tone: OmnimeToastTone.error,
+                                      );
+                                    } catch (_) {
+                                      if (!mounted) return;
+                                      showOmnimeToast(
+                                        context,
+                                        message: 'Gagal membuat room Nobar.',
+                                        icon: LucideIcons.wifi_off,
+                                        tone: OmnimeToastTone.error,
+                                      );
+                                    }
+                                  },
+                                  child: SizedBox(
+                                    width: 38,
+                                    height: 38,
+                                    child: LiquidGlassSurface(
+                                      borderRadius: BorderRadius.circular(9999),
+                                      showShadow: false,
+                                      blurSigma: 5.5,
+                                      refraction: 0.85,
+                                      dispersion: 0.55,
+                                      tintAlpha: 0.26,
+                                      tintColor: const Color(0x42121521),
+                                      borderWidth: 1.25,
+                                      child: const Center(
+                                        child: Icon(
+                                          LucideIcons.users,
+                                          size: 16,
+                                          color: OmnimeColors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                GestureDetector(
                                   onTap: () {
                                     HapticFeedback.lightImpact();
                                     final router = GoRouter.maybeOf(context);
@@ -454,9 +562,9 @@ extension _StreamPlayerPortraitBody on _StreamPlayerScreenState {
                               if (!hideOnlineEpisodes &&
                                   effectiveEpisodes.length > 1)
                                 MiniHeaderPill(
-                                  label: _sortNewestFirst
-                                      ? 'Terbaru ↕'
-                                      : 'Terlama ↕',
+                                  label:
+                                      _sortNewestFirst ? 'Terbaru' : 'Terlama',
+                                  trailingIcon: LucideIcons.arrow_up_down,
                                   onTap: () {
                                     HapticFeedback.selectionClick();
                                     _mutate(() {

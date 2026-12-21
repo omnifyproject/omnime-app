@@ -10,14 +10,17 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/auth/auth_service.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/services/system_notification_service.dart';
 import '../../core/theme/omnime_colors.dart';
+import '../../core/widgets/app_update_sheet.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_icons.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../auth/widgets/permissions_setup_sheet.dart';
 import '../auth/widgets/terms_privacy_sheet.dart';
 import '../movies/movies_view.dart';
+import '../nobar/nobar_rooms_screen.dart';
 import '../notifications/models/notification_item.dart';
 import '../notifications/notifications_view.dart';
 import '../notifications/providers/notifications_providers.dart';
@@ -41,6 +44,7 @@ class HomeShell extends ConsumerStatefulWidget {
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _selectedTab = 0;
   Timer? _setupTimer;
+  Timer? _updateCheckTimer;
   bool _ranFirstRunCheck = false;
 
   @override
@@ -57,6 +61,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void dispose() {
     _setupTimer?.cancel();
     _setupTimer = null;
+    _updateCheckTimer?.cancel();
+    _updateCheckTimer = null;
     super.dispose();
   }
 
@@ -121,6 +127,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         }
       }
     }
+
+    _scheduleBackgroundUpdateCheck();
+  }
+
+  void _scheduleBackgroundUpdateCheck() {
+    if (!mounted || HomeShell.suppressFirstRunOnboarding) return;
+    _updateCheckTimer?.cancel();
+    _updateCheckTimer = Timer(const Duration(milliseconds: 1200), () async {
+      if (!mounted) return;
+      final res = await AppUpdateService.checkForUpdate(manual: false);
+      if (!mounted) return;
+      if (res.status == AppUpdateCheckStatus.updateAvailable &&
+          res.info != null) {
+        await showAppUpdateSheet(context, info: res.info!, allowSkip: true);
+      }
+    });
   }
 
   static List<_DockNavItem> _buildDockItems({required bool hasUnreadNotif}) => [
@@ -130,6 +152,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           iconType: OmnimeNavIconType.schedule,
         ),
         const _DockNavItem(label: 'Movie', iconType: OmnimeNavIconType.movie),
+        const _DockNavItem(label: 'Nobar', iconType: OmnimeNavIconType.nobar),
         _DockNavItem(
           label: 'Notif',
           iconType: OmnimeNavIconType.notif,
@@ -197,8 +220,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
               const ScheduleView(),
               const MoviesView(),
+              NobarRoomsScreen(embeddedInShell: true, isActive: _selectedTab == 3),
               NotificationsView(
-                isActive: _selectedTab == 3,
+                isActive: _selectedTab == 4,
                 onOpenScheduleTab: () => _selectTab(1),
                 onOpenMoviesTab: () => _selectTab(2),
               ),

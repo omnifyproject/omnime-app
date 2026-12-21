@@ -11,6 +11,8 @@ class UserProfileStats {
     this.photoUrl,
     this.totalWatchMinutes = 0,
     this.watchedCount = 0,
+    this.favoriteGenre,
+    this.genreCounts = const <String, int>{},
     this.updatedAt,
   });
 
@@ -20,6 +22,8 @@ class UserProfileStats {
   final String? photoUrl;
   final int totalWatchMinutes;
   final int watchedCount;
+  final String? favoriteGenre;
+  final Map<String, int> genreCounts;
   final DateTime? updatedAt;
 
   /// Formats watch minutes into concise Indonesian copy (`0 mnt`, `45 mnt`, `1,5 jam`, `48 jam`).
@@ -39,6 +43,18 @@ class UserProfileStats {
     DocumentSnapshot<Map<String, dynamic>> doc,
   ) {
     final data = doc.data() ?? const <String, dynamic>{};
+    final rawCounts = data['genreCounts'];
+    final parsedCounts = <String, int>{};
+    if (rawCounts is Map) {
+      rawCounts.forEach((key, value) {
+        final k = key.toString().trim();
+        final v = value is num ? value.toInt() : 0;
+        if (k.isNotEmpty && v > 0) {
+          parsedCounts[k] = v;
+        }
+      });
+    }
+    final rawFav = (data['favoriteGenre'] as String?)?.trim();
     return UserProfileStats(
       uid: (data['uid'] as String?)?.trim().isNotEmpty == true
           ? (data['uid'] as String).trim()
@@ -48,6 +64,8 @@ class UserProfileStats {
       photoUrl: (data['photoUrl'] as String?)?.trim(),
       totalWatchMinutes: (data['totalWatchMinutes'] as num?)?.toInt() ?? 0,
       watchedCount: (data['watchedCount'] as num?)?.toInt() ?? 0,
+      favoriteGenre: (rawFav != null && rawFav.isNotEmpty) ? rawFav : null,
+      genreCounts: parsedCounts,
       updatedAt: data['updatedAt'] is Timestamp
           ? (data['updatedAt'] as Timestamp).toDate()
           : null,

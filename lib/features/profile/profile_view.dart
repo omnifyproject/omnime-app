@@ -22,6 +22,7 @@ import '../downloads/downloads_screen.dart';
 import '../player/stream_player_screen.dart';
 import '../settings/app_settings_screen.dart';
 import 'providers/profile_providers.dart';
+import 'services/watch_stats_service.dart';
 
 part 'widgets/profile_cards.dart';
 
@@ -44,6 +45,8 @@ class ProfileView extends ConsumerStatefulWidget {
 
 class _ProfileViewState extends ConsumerState<ProfileView> {
   static const double _refreshTriggerOffset = 68.0;
+  static const int _historyPageSize = 25;
+  int _historyLimit = _historyPageSize;
 
   final ValueNotifier<double> _pullOffset = ValueNotifier<double>(0.0);
   _ProfileFilter _filter = _ProfileFilter.all;
@@ -58,11 +61,16 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     super.dispose();
   }
 
-  bool _handleScrollNotification(ScrollNotification notification) {
+  bool _handleScrollNotification(ScrollNotification notification, int titles) {
     if (_manualRefreshing || notification.depth != 0) return false;
     final pixels = notification.metrics.pixels;
 
     if (notification is ScrollUpdateNotification) {
+      if (_filter == _ProfileFilter.history &&
+          _historyLimit < titles &&
+          notification.metrics.extentAfter < 300) {
+        setState(() => _historyLimit += _historyPageSize);
+      }
       final overscroll = pixels < 0 ? (-pixels).clamp(0.0, 140.0) : 0.0;
       if (overscroll != _pullOffset.value) {
         _pullOffset.value = overscroll;
@@ -381,18 +389,24 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
 
   @override
   Widget build(BuildContext context) {
-    final user =
-        ref.watch(authStateProvider).value ??
-        ref.watch(authServiceProvider).currentUser;
-    final statsAsync = ref.watch(userProfileStatsProvider);
-    final savedAsync = ref.watch(savedAnimeProvider);
-    final continueAsync = ref.watch(continueWatchingProvider);
-    final historyAsync = ref.watch(watchHistoryProvider);
-
-    final stats = statsAsync.value;
-    final rawSaved = savedAsync.value ?? const <SavedAnimeEntry>[];
-    final continueItems = continueAsync.value ?? const <WatchProgressEntry>[];
-    final historyItems = historyAsync.value ?? const <WatchHistoryEntry>[];
+    final user = ref.watch(profileUserProvider);
+    // Riverpod retains the previous account's values while new streams load.
+    final profile =
+        ref.watch(userProfileStatsProvider).unwrapPrevious().valueOrNull;
+    final stats = profile?.uid == user?.uid ? profile : null;
+    final rawSaved =
+        ref.watch(savedAnimeProvider).unwrapPrevious().valueOrNull ??
+        const <SavedAnimeEntry>[];
+    final continueItems =
+        ref.watch(continueWatchingProvider).unwrapPrevious().valueOrNull ??
+        const <WatchProgressEntry>[];
+    final historyItems =
+        ref.watch(watchHistoryProvider).unwrapPrevious().valueOrNull ??
+        const <WatchHistoryEntry>[];
+    final localGenreCounts = user == null
+        ? const <String, int>{}
+        : ref.watch(localGenreCountsProvider(user.uid)).valueOrNull ??
+            const <String, int>{};
 
     final savedItems = _sortSaved(rawSaved);
     final bottomInset = MediaQuery.of(context).padding.bottom + 108;
@@ -418,9 +432,10 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
         if (c.animeId.trim().isNotEmpty && c.positionSeconds >= 5)
           c.animeId.trim(),
     };
+    final completedEpisodesCount = historyItems.map((e) => e.id).toSet().length;
     final watchedCount = math.max(
       stats?.watchedCount ?? 0,
-      math.max(historyItems.length, watchedAnimeIds.length),
+      math.max(completedEpisodesCount, watchedAnimeIds.length),
     );
     final historyMinutes = historyItems.fold<int>(
       0,
@@ -440,14 +455,33 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     );
     final totalWatchLabel =
         UserProfileStats.formatWatchMinutes(effectiveTotalMinutes);
+    final favoriteGenre = WatchStatsService.computeFavoriteGenre(
+      firestoreGenreCounts: stats?.genreCounts ?? const <String, int>{},
+      firestoreFavoriteGenre: stats?.favoriteGenre,
+      localGenreCounts: localGenreCounts,
+      savedItems: rawSaved,
+      historyItems: historyItems,
+      continueItems: continueItems,
+    );
+    final hasAnyWatchSummary = completedEpisodesCount > 0 ||
+        effectiveTotalMinutes > 0 ||
+        favoriteGenre != 'Belum ada';
 
-    final showContinue =
-        _filter == _ProfileFilter.all || _filter == _ProfileFilter.history;
     final showSaved =
         _filter == _ProfileFilter.all || _filter == _ProfileFilter.saved;
     final showHistory =
         _filter == _ProfileFilter.all || _filter == _ProfileFilter.history;
     final showAccountSession = _filter == _ProfileFilter.all;
+
+    final unifiedHistory = _buildUnifiedWatchHistory(
+      continueItems: continueItems,
+      historyItems: historyItems,
+    );
+    final displayedHistory = unifiedHistory
+        .take(_filter == _ProfileFilter.all ? 4 : _historyLimit)
+        .toList(growable: false);
+    final hasMoreHistoryInAllTab =
+        _filter == _ProfileFilter.all && unifiedHistory.length > 4;
 
     final Widget body = _manualRefreshing
         ? OmnimeProfileSkeleton(
@@ -462,7 +496,8 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
               onPointerUp: (_) => _handlePointerUpOrCancel(),
               onPointerCancel: (_) => _handlePointerUpOrCancel(),
               child: NotificationListener<ScrollNotification>(
-                onNotification: _handleScrollNotification,
+                onNotification: (event) =>
+                    _handleScrollNotification(event, unifiedHistory.length),
                 child: ListView(
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
@@ -681,6 +716,33 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                 ],
                               ),
                             ),
+                            if (hasAnyWatchSummary) ...[
+                              Container(
+                                height: 1,
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                              IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(
+                                      child: _ProfileStatCell(
+                                        value: '$completedEpisodesCount',
+                                        label: 'Ep Selesai',
+                                      ),
+                                    ),
+                                    const _VerticalStatDivider(),
+                                    Expanded(
+                                      child: _ProfileStatCell(
+                                        value: favoriteGenre,
+                                        label: 'Genre Favorit',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -693,54 +755,142 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                         savedCount: savedCount,
                         onChanged: (next) {
                           HapticFeedback.selectionClick();
-                          setState(() => _filter = next);
+                          setState(() {
+                            _filter = next;
+                            _historyLimit = _historyPageSize;
+                          });
                         },
                       ),
                     ),
                     const SizedBox(height: 22),
-                    if (showContinue) ...[
+                    if (showHistory) ...[
                       _ProfileSectionHeader(
-                        title: 'Lanjutkan Menonton',
-                        subtitle: 'Lanjut dari episode terakhir',
-                        actionLabel:
-                            (continueItems.isNotEmpty || historyItems.isNotEmpty)
-                                ? 'Hapus riwayat'
-                                : null,
+                        title: 'Riwayat Tontonan',
+                        subtitle: 'Terakhir ditonton & progres episode',
+                        actionLabel: unifiedHistory.isNotEmpty
+                            ? 'Hapus riwayat'
+                            : null,
                         onAction: user != null
                             ? () => _confirmClearHistory(user.uid)
                             : null,
                       ),
                       const SizedBox(height: 12),
-                      if (continueItems.isNotEmpty)
-                        SizedBox(
-                          height: 152,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            itemCount: continueItems.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 12),
-                            itemBuilder: (context, index) {
-                              final item = continueItems[index];
-                              return _ContinueWatchingCard(
-                                entry: item,
-                                isPrimary: index == 0,
-                                onTap: () => openWatchEntry(context, item),
-                              );
-                            },
-                          ),
-                        )
-                      else
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 20),
-                          child: _ProfileEmptyCard(
-                            icon: LucideIcons.circle_play,
-                            title: 'Belum ada tontonan berjalan',
-                            subtitle:
-                                'Episode yang kamu tonton akan otomatis tersimpan di akunmu.',
-                          ),
-                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: unifiedHistory.isNotEmpty
+                            ? Container(
+                                decoration: BoxDecoration(
+                                  color: OmnimeColors.surfaceCard,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color:
+                                        Colors.white.withValues(alpha: 0.07),
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  children: [
+                                    ...List<Widget>.generate(
+                                      displayedHistory.length,
+                                      (i) {
+                                        final item = displayedHistory[i];
+                                        return Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _UnifiedHistoryRow(
+                                              item: item,
+                                              onTap: () {
+                                                final prog = item.progressEntry;
+                                                if (prog != null) {
+                                                  openWatchEntry(context, prog);
+                                                  return;
+                                                }
+                                                final hist = item.historyEntry;
+                                                if (hist != null) {
+                                                  _openAnimeDetail(
+                                                    hist.animeId,
+                                                    seedItem: AnimeItem(
+                                                      id: hist.animeId,
+                                                      title: hist.title,
+                                                      posterUrl: hist.posterUrl,
+                                                      currentEpisode:
+                                                          hist.episodeNumber,
+                                                    ),
+                                                  );
+                                                }
+                                              },
+                                            ),
+                                            if (i <
+                                                    displayedHistory.length -
+                                                        1 ||
+                                                hasMoreHistoryInAllTab)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  left: 74,
+                                                ),
+                                                child: Container(
+                                                  height: 1,
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.06),
+                                                ),
+                                              ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                    if (hasMoreHistoryInAllTab)
+                                      InkWell(
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          setState(
+                                            () => _filter =
+                                                _ProfileFilter.history,
+                                          );
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 16,
+                                            vertical: 13,
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  'Lihat semua riwayat (${unifiedHistory.length})',
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(
+                                                    color: OmnimeColors.accentBlue,
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              const Text(
+                                                '›',
+                                                style: TextStyle(
+                                                  color:
+                                                      OmnimeColors.accentBlue,
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              )
+                            : const _ProfileEmptyCard(
+                                icon: LucideIcons.history,
+                                title: 'Belum ada riwayat tontonan',
+                                subtitle:
+                                    'Episode yang kamu tonton akan otomatis tercatat di sini.',
+                              ),
+                      ),
                       const SizedBox(height: 24),
                     ],
                     if (showSaved) ...[
@@ -815,72 +965,6 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                 title: 'Daftar tersimpan masih kosong',
                                 subtitle:
                                     'Ketuk tombol Simpan pada anime di Beranda agar muncul di sini.',
-                              ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-                    if (showHistory) ...[
-                      const _ProfileSectionHeader(
-                        title: 'Riwayat Terakhir',
-                        subtitle: 'Episode yang baru selesai ditonton',
-                      ),
-                      const SizedBox(height: 12),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: historyItems.isNotEmpty
-                            ? Container(
-                                decoration: BoxDecoration(
-                                  color: OmnimeColors.surfaceCard,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color:
-                                        Colors.white.withValues(alpha: 0.07),
-                                  ),
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: Column(
-                                  children: List<Widget>.generate(
-                                    historyItems.length,
-                                    (i) {
-                                      final item = historyItems[i];
-                                      return Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          _RecentHistoryRow(
-                                            entry: item,
-                                            onTap: () => _openAnimeDetail(
-                                              item.animeId,
-                                              seedItem: AnimeItem(
-                                                id: item.animeId,
-                                                title: item.title,
-                                                posterUrl: item.posterUrl,
-                                                currentEpisode:
-                                                    item.episodeNumber,
-                                              ),
-                                            ),
-                                          ),
-                                          if (i < historyItems.length - 1)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                left: 74,
-                                              ),
-                                              child: Container(
-                                                height: 1,
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.06),
-                                              ),
-                                            ),
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                ),
-                              )
-                            : const _ProfileEmptyCard(
-                                icon: LucideIcons.history,
-                                title: 'Belum ada riwayat selesai ditonton',
-                                subtitle:
-                                    'Episode yang selesai ditonton akan tercatat otomatis di sini.',
                               ),
                       ),
                       const SizedBox(height: 24),
@@ -986,6 +1070,7 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
       fit: StackFit.expand,
       children: [
         AnimatedSwitcher(
+          key: ValueKey(user?.uid),
           duration: const Duration(milliseconds: 420),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
@@ -998,6 +1083,55 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
         ),
       ],
     );
+  }
+
+  // Normalize title variants (e.g. "(CN)", "the", punctuation) so renamed slugs stay deduplicated.
+  static String _normalizeHistoryKey(String title, String animeId) {
+    final cleaned = title
+        .toLowerCase()
+        .replaceAll(RegExp(r'\((cn|jp|kr|sub indo|dub|id)\)'), ' ')
+        .replaceAll(RegExp(r'\bthe\b'), ' ')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    if (cleaned.length >= 4) return cleaned;
+    return animeId.trim().toLowerCase();
+  }
+
+  static List<_UnifiedHistoryItem> _buildUnifiedWatchHistory({
+    required List<WatchProgressEntry> continueItems,
+    required List<WatchHistoryEntry> historyItems,
+  }) {
+    final byAnime = <String, _UnifiedHistoryItem>{};
+
+    for (final c in continueItems) {
+      final key = _normalizeHistoryKey(c.title, c.animeId);
+      final candidate = _UnifiedHistoryItem.fromProgress(c);
+      final prev = byAnime[key];
+      if (prev == null || candidate.timestamp.isAfter(prev.timestamp)) {
+        byAnime[key] = candidate;
+      }
+    }
+
+    for (final h in historyItems) {
+      final key = _normalizeHistoryKey(h.title, h.animeId);
+      final prev = byAnime[key];
+      if (prev != null) {
+        if (!h.watchedAt.isAfter(prev.timestamp)) continue;
+        final progress = prev.progressEntry;
+        if (progress != null &&
+            progress.episodeNumber > h.episodeNumber &&
+            progress.positionSeconds > 0 &&
+            progress.durationSeconds > 0 &&
+            !prev.isCompleted) {
+          continue;
+        }
+      }
+      byAnime[key] = _UnifiedHistoryItem.fromHistory(h);
+    }
+
+    final merged = byAnime.values.toList(growable: false)
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    return merged;
   }
 
   static String _buildInitials(String name) {

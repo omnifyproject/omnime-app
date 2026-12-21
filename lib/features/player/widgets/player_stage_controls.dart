@@ -295,10 +295,12 @@ class MiniHeaderPill extends StatelessWidget {
     super.key,
     required this.label,
     required this.onTap,
+    this.trailingIcon,
   });
 
   final String label;
   final VoidCallback onTap;
+  final IconData? trailingIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -316,15 +318,28 @@ class MiniHeaderPill extends StatelessWidget {
           showShadow: false,
           padding: const EdgeInsets.symmetric(horizontal: 11),
           child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              style: const TextStyle(
-                color: OmnimeColors.textPrimary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    color: OmnimeColors.textPrimary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (trailingIcon != null) ...[
+                  const SizedBox(width: 5),
+                  Icon(
+                    trailingIcon,
+                    size: 12.5,
+                    color: OmnimeColors.textSecondary,
+                  ),
+                ],
+              ],
             ),
           ),
         ),

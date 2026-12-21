@@ -403,16 +403,6 @@ class _ScheduleViewState extends ConsumerState<ScheduleView> {
                                               alpha: 0.08,
                                             ),
                                     ),
-                                    boxShadow: isSelected
-                                        ? [
-                                            BoxShadow(
-                                              color: OmnimeColors.primaryBlue
-                                                  .withValues(alpha: 0.35),
-                                              blurRadius: 14,
-                                              offset: const Offset(0, 4),
-                                            ),
-                                          ]
-                                        : null,
                                   ),
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,

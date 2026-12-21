@@ -17,6 +17,8 @@ rules_version = '2';
 //      - provider: string (required, immutable on update, allowlist: ['google', 'google.com'])
 //      - totalWatchMinutes: int (optional on create; if provided must be 0 on create; non-removable once set; monotonic update delta 0..+1440; 0..100000000)
 //      - watchedCount: int (optional on create; if provided must be 0 on create; non-removable once set; monotonic update delta 0..+10; 0..1000000)
+//      - favoriteGenre: string | null (optional/nullable, 0..64 chars)
+//      - genreCounts: map | null (optional/nullable, <= 40 entries)
 //      - createdAt: timestamp (optional on initial merge-create; if provided on create must equal request.time; immutable once set)
 //      - updatedAt: timestamp (required, must equal request.time / FieldValue.serverTimestamp())
 //
@@ -256,6 +258,8 @@ service cloud.firestore {
                'provider',
                'totalWatchMinutes',
                'watchedCount',
+               'favoriteGenre',
+               'genreCounts',
                'createdAt',
                'updatedAt'
              ]) &&
@@ -273,6 +277,8 @@ service cloud.firestore {
              data.provider is string && data.provider in ['google', 'google.com'] &&
              (!('totalWatchMinutes' in data) || isValidNonNegInt(data.totalWatchMinutes, 100000000)) &&
              (!('watchedCount' in data) || isValidNonNegInt(data.watchedCount, 1000000)) &&
+             isValidNullableString(data, 'favoriteGenre', 0, 64) &&
+             (!('genreCounts' in data) || data.genreCounts == null || (data.genreCounts is map && data.genreCounts.size() <= 40)) &&
              (!('createdAt' in data) || data.createdAt is timestamp) &&
              isServerTimestamp(data.updatedAt);
     }

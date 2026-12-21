@@ -19,6 +19,7 @@ class _WelcomeSplashScreenState extends State<WelcomeSplashScreen>
   late final Animation<double> _fillProgress;
   late final Animation<double> _textOpacity;
   late final Animation<Offset> _textSlide;
+  bool _didNavigate = false;
 
   @override
   void initState() {
@@ -57,9 +58,13 @@ class _WelcomeSplashScreenState extends State<WelcomeSplashScreen>
   }
 
   void _handleComplete(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted) {
-      context.go('/home');
-    }
+    if (status == AnimationStatus.completed) _goHome();
+  }
+
+  void _goHome() {
+    if (!mounted || _didNavigate) return;
+    _didNavigate = true;
+    context.go('/home');
   }
 
   @override
@@ -73,7 +78,7 @@ class _WelcomeSplashScreenState extends State<WelcomeSplashScreen>
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => context.go('/home'),
+      onTap: _goHome,
       child: Scaffold(
         backgroundColor: OmnimeColors.obsidian,
         body: Center(

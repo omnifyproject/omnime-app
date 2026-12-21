@@ -62,6 +62,13 @@ import 'package:omnime/features/settings/providers/settings_providers.dart';
 import 'package:omnime/features/trending/trending_popular_screen.dart';
 import 'package:omnime/features/upcoming/upcoming_anime_screen.dart';
 
+class _LoopbackOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return super.createHttpClient(context)..findProxy = (_) => 'DIRECT';
+  }
+}
+
 void main() {
   testWidgets('OmnimeLogogram paints cleanly for outline and filled states',
       (tester) async {
@@ -254,7 +261,8 @@ void main() {
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Lanjutkan Menonton'), findsOneWidget);
+    expect(find.text('Riwayat Tontonan'), findsOneWidget);
+    expect(find.text('Lanjutkan Menonton'), findsNothing);
     expect(find.text('Daftar Tersimpan'), findsOneWidget);
     expect(find.text('Tersinkronisasi'), findsNothing);
     expect(find.text('Tes Koneksi API (JWKS)'), findsNothing);
@@ -398,7 +406,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Anime Movie'), findsOneWidget);
-    expect(find.text('50+ film layar lebar · Sub Indo'), findsOneWidget);
+    expect(find.text('50+ anime movie · Sub Indo'), findsOneWidget);
     expect(find.text('Semua'), findsOneWidget);
     expect(find.text('Action'), findsOneWidget);
     expect(find.text('Drama'), findsOneWidget);
@@ -437,12 +445,12 @@ void main() {
     await tester.tap(find.text('Sci-Fi'));
     await tester.pumpAndSettle();
 
-    expect(find.text('1 film Sci-Fi · Sub Indo'), findsOneWidget);
+    expect(find.text('1 anime movie Sci-Fi · Sub Indo'), findsOneWidget);
     expect(find.text('AKIRA'), findsOneWidget);
 
     await tester.tap(find.text('Semua'));
     await tester.pumpAndSettle();
-    expect(find.text('50+ film layar lebar · Sub Indo'), findsOneWidget);
+    expect(find.text('50+ anime movie · Sub Indo'), findsOneWidget);
   });
 
   testWidgets('NotificationsView renders Figcraft 09 Notifikasi, filters & marks read',
@@ -769,6 +777,10 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [
+          appVersionProvider.overrideWith((_) async => '1.0.3'),
+          apiVersionProvider.overrideWith((_) async => 'OmnifyAnime v1.3.0'),
+        ],
         child: MaterialApp(
           theme: OmnimeTheme.dark(),
           home: const AppSettingsScreen(),
@@ -808,7 +820,8 @@ void main() {
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
     await tester.pumpAndSettle();
     expect(find.text('TENTANG OMNIME'), findsOneWidget);
-    expect(find.text('OmnifyAnime v1.3.0'), findsOneWidget);
+    expect(find.text('1.0.3 ›'), findsOneWidget);
+    expect(find.text('OmnifyAnime v1.3.0 ›'), findsOneWidget);
     expect(find.text('Baca ›'), findsOneWidget);
   });
 
@@ -831,7 +844,7 @@ void main() {
 
     // Empty initial state (real 0 MB) and no Live Update preview banner
     expect(find.text('Daftar Unduhan'), findsOneWidget);
-    expect(find.text('PENYIMPANAN OFFLINE'), findsOneWidget);
+    expect(find.text('Penyimpanan HP'), findsOneWidget);
     expect(find.text('0 MB terpakai'), findsOneWidget);
     expect(find.text('Belum Ada Episode Diunduh'), findsOneWidget);
     expect(find.text('Live Update Notif Android Aktif'), findsNothing);
@@ -845,18 +858,18 @@ void main() {
           qualityLabel: '1080p Full HD',
           totalMb: 140.0,
         );
-    // Pause so periodic timer stops cleanly for deterministic pumpAndSettle
+    // Pause before the resolver runs so this test never downloads media.
     container
         .read(downloadsProvider.notifier)
         .togglePause('steel-ball-run_ep_13');
     await tester.pumpAndSettle();
 
-    expect(find.text('ANTREAN BERJALAN (1)'), findsOneWidget);
+    expect(find.text('Sedang Diunduh (1)'), findsOneWidget);
     expect(find.text('Steel Ball Run · Episode 13'), findsOneWidget);
     expect(find.text('Ketuk lanjut untuk melanjutkan unduhan'), findsOneWidget);
 
     // Open Hapus Semua confirmation sheet and confirm clear
-    await tester.tap(find.text('Hapus Semua'));
+    await tester.tap(find.text('Bersihkan'));
     await tester.pumpAndSettle();
     expect(find.text('Hapus Semua Unduhan?'), findsOneWidget);
     await tester.tap(find.text('Ya, Hapus Semua'));
@@ -901,31 +914,74 @@ void main() {
     });
 
     await tester.runAsync(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final bytes = List<int>.generate(96 * 1024, (i) => i % 251);
+      server.listen((request) async {
+        request.response.headers.contentType = ContentType('video', 'mp4');
+        request.response.contentLength = bytes.length;
+        request.response.add(bytes);
+        await request.response.close();
+      });
+      try {
+        await HttpOverrides.runWithHttpOverrides(() async {
+          final container = ProviderContainer();
+          try {
+            final notifier = container.read(downloadsProvider.notifier);
+            final completed = Completer<String>();
+            container.listen(downloadsProvider, (_, items) {
+              if (items.isEmpty || completed.isCompleted) return;
+              final path = items.single.localFilePath;
+              if (path != null && path.endsWith('.mp4')) completed.complete(path);
+            });
+            expect(notifier.enqueue(
+              animeId: 'yowaki-max',
+              animeTitle: 'Yowaki MAX',
+              episodeNumber: 1,
+              qualityLabel: '480p SD',
+              totalMb: bytes.length / (1024 * 1024),
+              directDownloadUrl: 'http://127.0.0.1:${server.port}/episode.mp4',
+            ), isTrue);
+            final video = File(await completed.future.timeout(const Duration(seconds: 5)));
+            expect(await video.readAsBytes(), orderedEquals(bytes));
+            expect(File('${video.path}.part').existsSync(), isFalse);
+            await notifier.removeItem('yowaki-max_ep_1');
+            expect(video.existsSync(), isFalse);
+            expect(video.parent.existsSync(), isFalse);
+          } finally {
+            container.dispose();
+          }
+        }, _LoopbackOverrides());
+      } finally {
+        await server.close(force: true);
+      }
+    });
+  });
+
+  testWidgets('removing a paused download clears partial MP4 and legacy sidecar', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await tester.runAsync(() async {
+      final root = await Directory.systemTemp.createTemp('omnime_partial_');
+      DownloadsNotifier.testDownloadsRootOverride = root;
       final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final notifier = container.read(downloadsProvider.notifier);
-      notifier.enqueue(
-        animeId: 'yowaki-max',
-        animeTitle: 'Yowaki MAX',
-        episodeNumber: 1,
-        qualityLabel: '480p SD',
-        totalMb: 95.0,
-      );
-      notifier.togglePause('yowaki-max_ep_1');
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-
-      final partFile = File(
-        '${tempRoot.path}/omnime_downloads/yowaki-max/yowaki-max_ep_1.part',
-      );
-      expect(partFile.existsSync(), isTrue);
-
-      await notifier.removeItem('yowaki-max_ep_1');
-      expect(partFile.existsSync(), isFalse);
-      expect(
-        Directory('${tempRoot.path}/omnime_downloads/yowaki-max').existsSync(),
-        isFalse,
-      );
+      try {
+        final notifier = container.read(downloadsProvider.notifier);
+        notifier.enqueue(
+          animeId: 'show', animeTitle: 'Show', episodeNumber: 1,
+          qualityLabel: '720p HD', totalMb: 90,
+        );
+        notifier.togglePause('show_ep_1');
+        final dir = await Directory('${root.path}/omnime_downloads/show').create(recursive: true);
+        final partial = await File('${dir.path}/Show_Ep_1_720p.mp4.part').writeAsBytes([1, 2]);
+        final sidecar = await File('${dir.path}/show_ep_1.part').writeAsString('{}');
+        await notifier.removeItem('show_ep_1');
+        expect(await partial.exists(), isFalse);
+        expect(await sidecar.exists(), isFalse);
+        expect(await dir.exists(), isFalse);
+      } finally {
+        container.dispose();
+        DownloadsNotifier.testDownloadsRootOverride = null;
+        if (await root.exists()) await root.delete(recursive: true);
+      }
     });
   });
 
@@ -1205,7 +1261,7 @@ void main() {
   });
 
   testWidgets(
-      'StreamPlayerScreen renders Portrait 08, switches quality 08c/08d, and opens speed & server overlays',
+      'StreamPlayerScreen renders Portrait 08, switches quality 08c/08d, and opens quality & speed overlays',
       (tester) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -1240,15 +1296,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.textContaining('Kualitas diubah ke 720p HD'), findsOneWidget);
 
-    // Open Overlay / Pilih Server Stream
-    await tester.tap(find.text('CDN 1'));
+    await tester.tap(find.byIcon(LucideIcons.settings).first);
     await tester.pumpAndSettle();
-    expect(find.text('Pilih Server Stream'), findsOneWidget);
-    await tester.tap(find.text('Tutup'));
+    await tester.tap(find.text('Kualitas Video').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Kualitas Video'), findsOneWidget);
+    await tester.tap(find.text('Tutup').last);
     await tester.pumpAndSettle();
 
-    // Open Overlay / Kecepatan Putar
-    await tester.tap(find.text('1x'));
+    await tester.tap(find.byIcon(LucideIcons.settings).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kecepatan Putar').last);
     await tester.pumpAndSettle();
     expect(find.text('Kecepatan Putar'), findsOneWidget);
     await tester.tap(find.text('1.5x'));
@@ -1898,7 +1956,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Bleach: TYBW'));
+    await tester.tap(find.text('Bleach: TYBW · Episode 7'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(StreamPlayerScreen), findsOneWidget);
@@ -2346,16 +2404,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('VPN & Proxy Terdeteksi'), findsOneWidget);
-    expect(find.text('VPN / Tunnel Aktif'), findsOneWidget);
-    expect(find.text('Proxy Aktif'), findsOneWidget);
-    expect(find.text('Periksa Ulang'), findsOneWidget);
+    expect(find.text('Matikan VPN dan proxy dulu'), findsOneWidget);
+    expect(find.text('VPN sedang aktif'), findsOneWidget);
+    expect(find.text('Proxy Wi-Fi sedang aktif'), findsOneWidget);
+    expect(find.text('Coba Lagi'), findsOneWidget);
 
     // Clear override -> shield disappears cleanly
     NetworkSecurityService.setTestOverride(NetworkSecurityStatus.safe);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('VPN & Proxy Terdeteksi'), findsNothing);
+    expect(find.text('Matikan VPN dan proxy dulu'), findsNothing);
 
     // 2. Dispatching 'open' PiP action (from Android System PiP Zoom or Notification 'Buka')
     //    expands FloatingPipOverlay directly back into StreamPlayerScreen instead of staying on Home

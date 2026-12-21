@@ -26,9 +26,6 @@ float sdRoundedBox(vec2 p, vec2 halfSize, float r) {
 
 vec2 toTexUV(vec2 fragPos) {
   vec2 uv = fragPos / max(u_size, vec2(1.0));
-#ifdef IMPELLER_TARGET_OPENGLES
-  uv.y = 1.0 - uv.y;
-#endif
   return clamp(uv, vec2(0.015), vec2(0.985));
 }
 
