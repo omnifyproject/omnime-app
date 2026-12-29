@@ -20,8 +20,9 @@ abstract final class SystemNotificationService {
   static const String _pushedIdsKey = 'omnime_system_pushed_ids_v1';
 
   static bool _handlerAttached = false;
-  static int _lastFgsActiveCount = 0;
-  static String _lastFgsTitle = '';
+  static (int, String)? _confirmedFgs = (0, '');
+  static (int, String)? _pendingFgs;
+  static Object? _fgsRequest;
   static DownloadNotifActionCallback? _downloadActionCallback;
   static PipNotifActionCallback? _pipActionCallback;
   static OpenRouteCallback? _openRouteCallback;
@@ -258,27 +259,32 @@ abstract final class SystemNotificationService {
     String? currentTitle,
   }) async {
     if (!_isAndroid) return;
-    final normalizedCount = activeCount < 0 ? 0 : activeCount;
-    final normalizedTitle = (currentTitle ?? '').trim();
-    if (normalizedCount == _lastFgsActiveCount &&
-        (normalizedCount == 0 || normalizedTitle == _lastFgsTitle)) {
-      return;
-    }
-    _lastFgsActiveCount = normalizedCount;
-    _lastFgsTitle = normalizedCount == 0 ? '' : normalizedTitle;
+    final count = activeCount < 0 ? 0 : activeCount;
+    final title = count == 0 ? '' : (currentTitle ?? '').trim();
+    final desired = (count, title);
+    if (desired == _pendingFgs || (_pendingFgs == null && desired == _confirmedFgs)) return;
+    final request = _fgsRequest = Object();
+    _pendingFgs = desired;
+    var confirmed = false;
     try {
-      if (normalizedCount > 0) {
-        await _channel.invokeMethod<bool>(
-          'startDownloadForegroundService',
-          <String, dynamic>{
-            'activeCount': normalizedCount,
-            if (normalizedTitle.isNotEmpty) 'currentTitle': normalizedTitle,
-          },
-        );
-      } else {
-        await _channel.invokeMethod<bool>('stopDownloadForegroundService');
+      final result = count > 0
+          ? await _channel.invokeMethod<bool>('startDownloadForegroundService', {
+              'activeCount': count,
+              if (title.isNotEmpty) 'currentTitle': title,
+            })
+          : await _channel.invokeMethod<bool>('stopDownloadForegroundService');
+      confirmed = result == true;
+    } on PlatformException {
+      // An identical update must be able to retry an unconfirmed promotion.
+    } on MissingPluginException {
+      // A runner without the native bridge cannot confirm a promotion.
+    } finally {
+      if (identical(_fgsRequest, request)) {
+        _confirmedFgs = confirmed ? desired : null;
+        _pendingFgs = null;
+        _fgsRequest = null;
       }
-    } catch (_) {}
+    }
   }
 
   /// Displays or updates an ongoing rich notification while Pop-up Layar (PiP)
@@ -412,6 +418,17 @@ abstract final class SystemNotificationService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Cancels a previously scheduled AlarmManager airing reminder by its key.
+  static Future<void> cancelScheduledNotification(String stableKey) async {
+    if (!_isAndroid || stableKey.trim().isEmpty) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'cancelScheduledNotification',
+        <String, dynamic>{'id': notificationIdForKey('sched_$stableKey')},
+      );
+    } catch (_) {}
   }
 
   /// Clears active Omnime notifications from the Android notification tray.

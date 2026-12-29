@@ -28,6 +28,7 @@ class DownloadItem {
     this.assetPoster,
     this.localFilePath,
     this.errorMessage,
+    this.waitingForWifi = false,
   });
 
   final String id;
@@ -44,6 +45,12 @@ class DownloadItem {
   final String? assetPoster;
   final String? localFilePath;
   final String? errorMessage;
+  final bool waitingForWifi;
+
+  bool get isFailed =>
+      status == DownloadStatus.paused &&
+      !waitingForWifi &&
+      (errorMessage?.isNotEmpty ?? false);
 
   double get progress =>
       totalMb <= 0 ? 0.0 : (downloadedMb / totalMb).clamp(0.0, 1.0);
@@ -59,6 +66,7 @@ class DownloadItem {
     String? episodeId,
     String? localFilePath,
     String? errorMessage,
+    bool? waitingForWifi,
     bool clearError = false,
   }) {
     return DownloadItem(
@@ -76,6 +84,7 @@ class DownloadItem {
       assetPoster: assetPoster,
       localFilePath: localFilePath ?? this.localFilePath,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      waitingForWifi: clearError ? false : (waitingForWifi ?? this.waitingForWifi),
     );
   }
 
@@ -95,6 +104,7 @@ class DownloadItem {
       'asset_poster': assetPoster,
       'local_file_path': localFilePath,
       if (errorMessage != null) 'error_message': errorMessage,
+      if (waitingForWifi) 'waiting_for_wifi': true,
     };
   }
 
@@ -114,6 +124,7 @@ class DownloadItem {
       assetPoster: json['asset_poster']?.toString(),
       localFilePath: json['local_file_path']?.toString(),
       errorMessage: json['error_message']?.toString(),
+      waitingForWifi: json['waiting_for_wifi'] == true,
     );
   }
 }

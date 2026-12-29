@@ -4,8 +4,33 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart'
     show debugPrint, kDebugMode, kIsWeb, visibleForTesting;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'system_notification_service.dart';
+
+const String kMutedAnimeIdsPrefKey = 'omnime_notif_muted_anime_ids_v1';
+const String kQuietHoursEnabledPrefKey = 'omnime_pref_quiet_hours_enabled_v1';
+const String kQuietHoursStartPrefKey = 'omnime_pref_quiet_hours_start_v1';
+const String kQuietHoursEndPrefKey = 'omnime_pref_quiet_hours_end_v1';
+
+/// Checks whether [now] falls inside the local quiet-hours window `[startHour, endHour)`.
+/// Supports overnight ranges (e.g. `23 -> 7`), daytime ranges (e.g. `13 -> 15`),
+/// and treats `startHour == endHour` as disabled to avoid a 24-hour blackout.
+bool isWithinQuietHours(
+  DateTime now, {
+  required bool enabled,
+  required int startHour,
+  required int endHour,
+}) {
+  if (!enabled) return false;
+  final start = startHour.clamp(0, 23);
+  final end = endHour.clamp(0, 23);
+  if (start == end) return false;
+  final hour = now.hour;
+  return start < end
+      ? (hour >= start && hour < end)
+      : (hour >= start || hour < end);
+}
 
 /// Top-level FCM background message handler required by `firebase_messaging`.
 /// When messages carry a `notification` payload, Android displays them directly
@@ -122,6 +147,26 @@ abstract final class FcmNotificationService {
     final title = (message.notification?.title ?? data['title'] ?? '').toString().trim();
     final body = (message.notification?.body ?? data['body'] ?? '').toString().trim();
     if (title.isEmpty || body.isEmpty) return;
+
+    final animeId = (data['anime_id'] ?? '').toString().trim();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final quietEnabled = prefs.getBool(kQuietHoursEnabledPrefKey) ?? false;
+      final startHour = prefs.getInt(kQuietHoursStartPrefKey) ?? 23;
+      final endHour = prefs.getInt(kQuietHoursEndPrefKey) ?? 7;
+      if (isWithinQuietHours(
+        DateTime.now(),
+        enabled: quietEnabled,
+        startHour: startHour,
+        endHour: endHour,
+      )) {
+        return;
+      }
+      if (animeId.isNotEmpty) {
+        final muted = prefs.getStringList(kMutedAnimeIdsPrefKey) ?? const <String>[];
+        if (muted.contains(animeId)) return;
+      }
+    } catch (_) {}
 
     final stableKey = (data['stable_key'] ?? message.messageId ?? 'fcm:${title.hashCode}')
         .toString()

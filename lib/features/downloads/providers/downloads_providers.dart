@@ -2,15 +2,26 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/services/system_notification_service.dart';
 import '../../home/providers/home_providers.dart';
+import '../../settings/providers/settings_providers.dart';
 import '../models/download_item.dart';
+
+const String kWaitingForWifiMessage = 'Menunggu koneksi Wi-Fi';
+
+/// True only when connected over unmetered Wi-Fi or Ethernet (VPN over cellular returns false).
+bool isUnmeteredWifi(List<ConnectivityResult> results) {
+  return results.contains(ConnectivityResult.wifi) ||
+      results.contains(ConnectivityResult.ethernet);
+}
 
 /// Persistent offline download queue & completed library controller for
 /// `20 / Daftar Unduhan - Omnime`, synchronized in real time with native
@@ -31,9 +42,122 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
   );
   bool _disposed = false;
   int _mutationEpoch = 0;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  bool? _lastKnownWifiOk;
 
   @visibleForTesting
   static Directory? testDownloadsRootOverride;
+
+  @visibleForTesting
+  static Future<List<ConnectivityResult>> Function()? testConnectivityChecker;
+
+  Future<bool> _isDownloadAllowedByWifiPolicy() async {
+    final wifiOnly = ref.read(appSettingsProvider).wifiOnlyDownload;
+    if (!wifiOnly) return true;
+    try {
+      final checker = testConnectivityChecker ?? () => Connectivity().checkConnectivity();
+      final results = await checker();
+      final ok = isUnmeteredWifi(results);
+      _lastKnownWifiOk = ok;
+      return ok;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    } catch (_) {
+      return _lastKnownWifiOk ?? true;
+    }
+  }
+
+  Future<void> _initConnectivityWatcher() async {
+    try {
+      final checker = testConnectivityChecker ?? () => Connectivity().checkConnectivity();
+      final initial = await checker();
+      if (_disposed) return;
+      _lastKnownWifiOk = isUnmeteredWifi(initial);
+      if (_lastKnownWifiOk == false && ref.read(appSettingsProvider).wifiOnlyDownload) {
+        _pauseActiveDownloadsForWifi();
+      }
+      if (testConnectivityChecker != null) return;
+      _connectivitySub = Connectivity().onConnectivityChanged.listen(
+        handleConnectivityChange,
+        onError: (_) {},
+      );
+    } catch (_) {
+      // Safe no-op in headless widget tests without platform connectivity channel.
+    }
+  }
+
+  @visibleForTesting
+  void handleConnectivityChange(List<ConnectivityResult> results) {
+    if (_disposed) return;
+    final wifiOk = isUnmeteredWifi(results);
+    final prev = _lastKnownWifiOk;
+    _lastKnownWifiOk = wifiOk;
+    if (!ref.read(appSettingsProvider).wifiOnlyDownload) return;
+    if (!wifiOk) {
+      _pauseActiveDownloadsForWifi();
+    } else if (prev != true) {
+      _resumeWifiWaitingDownloads();
+    }
+  }
+
+  void _pauseForWifi(String id) {
+    if (_disposed) return;
+    _cancelActiveDownload(id, reason: 'wifi_only');
+    _updateItemById(
+      id,
+      (curr) => curr.status == DownloadStatus.completed
+          ? curr
+          : curr.copyWith(
+              status: DownloadStatus.paused,
+              waitingForWifi: true,
+              errorMessage: kWaitingForWifiMessage,
+            ),
+    );
+    unawaited(SystemNotificationService.cancelDownloadNotification(id));
+  }
+
+  void _pauseActiveDownloadsForWifi() {
+    if (_disposed) return;
+    final activeIds = state
+        .where((e) => e.status == DownloadStatus.downloading)
+        .map((e) => e.id)
+        .toList(growable: false);
+    for (final id in activeIds) {
+      _pauseForWifi(id);
+    }
+  }
+
+  void _resumeWifiWaitingDownloads() {
+    if (_disposed) return;
+    final waiting = state
+        .where((e) => e.status == DownloadStatus.paused && e.waitingForWifi)
+        .toList(growable: false);
+    if (waiting.isEmpty) return;
+    _mutationEpoch++;
+    final updated = state
+        .map(
+          (item) => (item.status == DownloadStatus.paused && item.waitingForWifi)
+              ? item.copyWith(
+                  status: DownloadStatus.downloading,
+                  waitingForWifi: false,
+                  clearError: true,
+                )
+              : item,
+        )
+        .toList(growable: false);
+    state = updated;
+    _syncForegroundService(updated);
+    unawaited(_persist(updated));
+    for (final oldItem in waiting) {
+      final resumed = state.where((e) => e.id == oldItem.id).firstOrNull;
+      if (resumed != null && resumed.status == DownloadStatus.downloading) {
+        unawaited(_pushLiveProgress(resumed, requestPermissionIfNeeded: true));
+        unawaited(_startRealDownload(resumed));
+      }
+    }
+  }
 
   bool _isCurrentItem(DownloadItem item) {
     if (_disposed) return false;
@@ -261,6 +385,8 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     _disposed = false;
     ref.onDispose(() {
       _disposed = true;
+      _connectivitySub?.cancel();
+      _connectivitySub = null;
       for (final token in _cancelTokens.values) {
         if (!token.isCancelled) token.cancel('disposed');
       }
@@ -272,6 +398,26 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
       );
     });
 
+    ref.listen<bool>(
+      appSettingsProvider.select((s) => s.wifiOnlyDownload),
+      (prev, next) {
+        if (_disposed || prev == next) return;
+        if (!next) {
+          _resumeWifiWaitingDownloads();
+        } else if (_lastKnownWifiOk == false) {
+          _pauseActiveDownloadsForWifi();
+        } else {
+          unawaited(
+            _isDownloadAllowedByWifiPolicy().then((ok) {
+              if (!ok && !_disposed && ref.read(appSettingsProvider).wifiOnlyDownload) {
+                _pauseActiveDownloadsForWifi();
+              }
+            }),
+          );
+        }
+      },
+    );
+
     SystemNotificationService.setDownloadActionHandler((action, downloadId) {
       if (_disposed) return;
       if (action == 'toggle_pause') {
@@ -282,6 +428,7 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     });
 
     unawaited(_hydrate());
+    unawaited(_initConnectivityWatcher());
     return const <DownloadItem>[];
   }
 
@@ -479,19 +626,47 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     final cancelToken = CancelToken();
     _cancelTokens[item.id] = cancelToken;
 
+    bool isCurrentAttempt() =>
+        !cancelToken.isCancelled &&
+        identical(_cancelTokens[item.id], cancelToken) &&
+        _isCurrentItem(item);
+    void pauseForFolder() {
+      if (!isCurrentAttempt()) return;
+      _markDownloadPausedWithError(
+        item.id,
+        'Folder unduhan tidak bisa dibuka. Periksa penyimpanan lalu coba lagi.',
+      );
+    }
+
     try {
-      final root = await _resolveDownloadsRoot(create: true);
-      if (root == null || cancelToken.isCancelled || !_isCurrentItem(item)) {
+      final allowed = await _isDownloadAllowedByWifiPolicy();
+      if (!isCurrentAttempt()) return;
+      if (!allowed) {
+        _pauseForWifi(item.id);
         return;
       }
 
-      final animeFolder = Directory(
-        '${root.path}/${_safeSegment(item.animeId)}',
-      );
-      if (!_isPathInsideRoot(root, animeFolder.path)) return;
-      if (!await animeFolder.exists()) {
-        await animeFolder.create(recursive: true);
+      final root = await _resolveDownloadsRoot(create: true);
+      if (!isCurrentAttempt()) return;
+      if (root == null) {
+        pauseForFolder();
+        return;
       }
+
+      final animeFolder = Directory('${root.path}/${_safeSegment(item.animeId)}');
+      if (!_isPathInsideRoot(root, animeFolder.path)) {
+        pauseForFolder();
+        return;
+      }
+      try {
+        if (!await animeFolder.exists()) {
+          await animeFolder.create(recursive: true);
+        }
+      } on FileSystemException {
+        pauseForFolder();
+        return;
+      }
+      if (!isCurrentAttempt()) return;
 
       var downloadUrl = directDownloadUrl?.trim();
       var reqHeaders = directHeaders ?? const <String, String>{};
@@ -526,6 +701,7 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
       final finalMp4Path = '${animeFolder.path}/$baseName.mp4';
       if (!_isPathInsideRoot(root, tmpMp4Path) ||
           !_isPathInsideRoot(root, finalMp4Path)) {
+        pauseForFolder();
         return;
       }
 
@@ -713,13 +889,13 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
         unawaited(_pushCompletedNotification(doneItem));
       }
     } on DioException catch (err) {
-      if (CancelToken.isCancel(err) || cancelToken.isCancelled) return;
+      if (CancelToken.isCancel(err) || !isCurrentAttempt()) return;
       _markDownloadPausedWithError(
         item.id,
         'Unduhan terhenti (${err.type.name}). Ketuk Lanjut untuk mencoba lagi.',
       );
     } catch (_) {
-      if (cancelToken.isCancelled) return;
+      if (!isCurrentAttempt()) return;
       _markDownloadPausedWithError(
         item.id,
         'Gagal mengunduh episode. Coba lagi nanti.',
@@ -1173,6 +1349,8 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     bool replaceExisting = false,
   }) {
     final id = '${animeId}_ep_$episodeNumber';
+    final wifiOnly = ref.read(appSettingsProvider).wifiOnlyDownload;
+    final waitForWifi = wifiOnly && _lastKnownWifiOk == false;
     final existingIndex = state.indexWhere((e) => e.id == id);
     if (existingIndex != -1) {
       final existing = state[existingIndex];
@@ -1194,47 +1372,55 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
           qualityLabel: qualityLabel,
           totalMb: totalMb,
           downloadedMb: 0.0,
-          status: DownloadStatus.downloading,
+          status: waitForWifi ? DownloadStatus.paused : DownloadStatus.downloading,
           createdAtMs: DateTime.now().millisecondsSinceEpoch,
           episodeId: episodeId ?? existing.episodeId,
           posterUrl: posterUrl ?? existing.posterUrl,
           assetPoster: assetPoster ?? existing.assetPoster,
+          waitingForWifi: waitForWifi,
+          errorMessage: waitForWifi ? kWaitingForWifiMessage : null,
         );
         final updated = [...state];
         updated[existingIndex] = replaced;
         state = updated;
         _syncForegroundService(updated);
         unawaited(_persist(updated));
-        unawaited(_pushLiveProgress(replaced, requestPermissionIfNeeded: true));
-        unawaited(
-          _startRealDownload(
-            replaced,
-            directDownloadUrl: directDownloadUrl,
-            directHeaders: directHeaders,
-          ),
-        );
+        if (!waitForWifi) {
+          unawaited(_pushLiveProgress(replaced, requestPermissionIfNeeded: true));
+          unawaited(
+            _startRealDownload(
+              replaced,
+              directDownloadUrl: directDownloadUrl,
+              directHeaders: directHeaders,
+            ),
+          );
+        }
         return true;
       }
       _mutationEpoch++;
       final resumed = existing.copyWith(
-        status: DownloadStatus.downloading,
+        status: waitForWifi ? DownloadStatus.paused : DownloadStatus.downloading,
         episodeId: episodeId ?? existing.episodeId,
         totalMb: totalMb > 0 ? totalMb : existing.totalMb,
-        clearError: true,
+        waitingForWifi: waitForWifi,
+        errorMessage: waitForWifi ? kWaitingForWifiMessage : null,
+        clearError: !waitForWifi,
       );
       final updated = [...state];
       updated[existingIndex] = resumed;
       state = updated;
       _syncForegroundService(updated);
       unawaited(_persist(updated));
-      unawaited(_pushLiveProgress(resumed, requestPermissionIfNeeded: true));
-      unawaited(
-        _startRealDownload(
-          resumed,
-          directDownloadUrl: directDownloadUrl,
-          directHeaders: directHeaders,
-        ),
-      );
+      if (!waitForWifi) {
+        unawaited(_pushLiveProgress(resumed, requestPermissionIfNeeded: true));
+        unawaited(
+          _startRealDownload(
+            resumed,
+            directDownloadUrl: directDownloadUrl,
+            directHeaders: directHeaders,
+          ),
+        );
+      }
       return true;
     }
 
@@ -1247,41 +1433,63 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
       qualityLabel: qualityLabel,
       totalMb: totalMb,
       downloadedMb: 0.0,
-      status: DownloadStatus.downloading,
+      status: waitForWifi ? DownloadStatus.paused : DownloadStatus.downloading,
       createdAtMs: DateTime.now().millisecondsSinceEpoch,
       episodeId: episodeId,
       posterUrl: posterUrl,
       assetPoster: assetPoster,
+      waitingForWifi: waitForWifi,
+      errorMessage: waitForWifi ? kWaitingForWifiMessage : null,
     );
     final next = <DownloadItem>[item, ...state];
     state = next;
     _syncForegroundService(next);
     unawaited(_persist(next));
-    unawaited(_pushLiveProgress(item, requestPermissionIfNeeded: true));
-    unawaited(
-      _startRealDownload(
-        item,
-        directDownloadUrl: directDownloadUrl,
-        directHeaders: directHeaders,
-      ),
-    );
+    if (!waitForWifi) {
+      unawaited(_pushLiveProgress(item, requestPermissionIfNeeded: true));
+      unawaited(
+        _startRealDownload(
+          item,
+          directDownloadUrl: directDownloadUrl,
+          directHeaders: directHeaders,
+        ),
+      );
+    }
     return true;
   }
 
   void togglePause(String id) {
     _mutationEpoch++;
+    final wifiOnly = ref.read(appSettingsProvider).wifiOnlyDownload;
+    final waitForWifi = wifiOnly && _lastKnownWifiOk == false;
     DownloadItem? toggled;
+    bool blockedByWifi = false;
     final next = state
         .map((item) {
           if (item.id != id || item.status == DownloadStatus.completed) {
             return item;
           }
-          final nextStatus = item.status == DownloadStatus.downloading
-              ? DownloadStatus.paused
-              : DownloadStatus.downloading;
+          if (item.status == DownloadStatus.downloading) {
+            final updated = item.copyWith(
+              status: DownloadStatus.paused,
+              waitingForWifi: false,
+            );
+            toggled = updated;
+            return updated;
+          }
+          if (waitForWifi) {
+            blockedByWifi = true;
+            final updated = item.copyWith(
+              status: DownloadStatus.paused,
+              waitingForWifi: true,
+              errorMessage: kWaitingForWifiMessage,
+            );
+            toggled = updated;
+            return updated;
+          }
           final updated = item.copyWith(
-            status: nextStatus,
-            clearError: nextStatus == DownloadStatus.downloading,
+            status: DownloadStatus.downloading,
+            clearError: true,
           );
           toggled = updated;
           return updated;
@@ -1292,13 +1500,79 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     unawaited(_persist(next));
     if (toggled != null) {
       if (toggled!.status == DownloadStatus.paused) {
-        _cancelActiveDownload(id, reason: 'paused');
-        unawaited(_pushLiveProgress(toggled!));
+        _cancelActiveDownload(id, reason: blockedByWifi ? 'wifi_only' : 'paused');
+        if (blockedByWifi) {
+          unawaited(SystemNotificationService.cancelDownloadNotification(id));
+        } else {
+          unawaited(_pushLiveProgress(toggled!));
+        }
       } else {
         unawaited(_pushLiveProgress(toggled!, requestPermissionIfNeeded: true));
         unawaited(_startRealDownload(toggled!));
       }
     }
+  }
+
+  /// Retries all failed downloads (and Wi-Fi-waiting items when the current
+  /// network permits downloading).
+  Future<({int resumed, int blockedByWifi})> retryAllFailed() async {
+    final targets = state
+        .where((e) => e.isFailed || e.waitingForWifi)
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      return (resumed: 0, blockedByWifi: 0);
+    }
+
+    final allowed = await _isDownloadAllowedByWifiPolicy();
+    if (_disposed) return (resumed: 0, blockedByWifi: 0);
+
+    final targetIds = targets.map((e) => e.id).toSet();
+    if (!allowed) {
+      _mutationEpoch++;
+      final waiting = state
+          .map(
+            (item) => targetIds.contains(item.id) &&
+                    item.status != DownloadStatus.completed
+                ? item.copyWith(
+                    status: DownloadStatus.paused,
+                    waitingForWifi: true,
+                    errorMessage: kWaitingForWifiMessage,
+                  )
+                : item,
+          )
+          .toList(growable: false);
+      state = waiting;
+      _syncForegroundService(waiting);
+      unawaited(_persist(waiting));
+      return (resumed: 0, blockedByWifi: targets.length);
+    }
+
+    _mutationEpoch++;
+    final updated = state
+        .map(
+          (item) => targetIds.contains(item.id) &&
+                  item.status != DownloadStatus.completed
+              ? item.copyWith(
+                  status: DownloadStatus.downloading,
+                  clearError: true,
+                )
+              : item,
+        )
+        .toList(growable: false);
+    state = updated;
+    _syncForegroundService(updated);
+    unawaited(_persist(updated));
+
+    var resumedCount = 0;
+    for (final target in targets) {
+      final live = state.where((e) => e.id == target.id).firstOrNull;
+      if (live != null && live.status == DownloadStatus.downloading) {
+        resumedCount++;
+        unawaited(_pushLiveProgress(live, requestPermissionIfNeeded: true));
+        unawaited(_startRealDownload(live));
+      }
+    }
+    return (resumed: resumedCount, blockedByWifi: 0);
   }
 
   Future<void> removeItem(String id) async {

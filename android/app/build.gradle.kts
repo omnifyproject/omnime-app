@@ -77,6 +77,7 @@ flutter {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     // Already bundled transitively by video_player_android (0 KB extra APK size);
     // declared explicitly so MainActivity can remux CMAF fMP4 / MPEG-TS HLS segments
     // to standard MP4 in-process without relying on Android's buggy MediaExtractor IPC.

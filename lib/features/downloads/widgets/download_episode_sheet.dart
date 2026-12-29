@@ -560,18 +560,35 @@ class _DownloadEpisodeSheetBodyState extends State<_DownloadEpisodeSheetBody> {
                             assetPoster: widget.detail.assetPoster,
                             replaceExisting: isReplacingQuality,
                           );
+                      final queuedItem = queued
+                          ? widget.ref
+                              .read(downloadsProvider)
+                              .where(
+                                (d) =>
+                                    d.animeId == widget.detail.id &&
+                                    d.episodeNumber == _selectedEp.episodeNumber,
+                              )
+                              .firstOrNull
+                          : null;
+                      final waitingWifi = queuedItem?.waitingForWifi == true;
                       showOmnimeToast(
                         widget.parentContext,
-                        message: queued
-                            ? (isReplacingQuality
-                                ? 'Mengganti ke ${chosen.quality} · Episode ${_selectedEp.episodeNumber}'
-                                : 'Mengunduh Episode ${_selectedEp.episodeNumber}')
-                            : 'Episode ${_selectedEp.episodeNumber} (${chosen.quality}) sudah tersimpan',
+                        message: !queued
+                            ? 'Episode ${_selectedEp.episodeNumber} (${chosen.quality}) sudah tersimpan'
+                            : waitingWifi
+                                ? 'Masuk antrean · Menunggu Wi-Fi'
+                                : (isReplacingQuality
+                                    ? 'Mengganti ke ${chosen.quality} · Episode ${_selectedEp.episodeNumber}'
+                                    : 'Mengunduh Episode ${_selectedEp.episodeNumber}'),
                         subtitle: '${widget.detail.title} · ${chosen.quality}',
-                        icon: queued
-                            ? LucideIcons.download
-                            : LucideIcons.circle_check,
-                        tone: OmnimeToastTone.success,
+                        icon: !queued
+                            ? LucideIcons.circle_check
+                            : (waitingWifi
+                                ? LucideIcons.wifi
+                                : LucideIcons.download),
+                        tone: waitingWifi
+                            ? OmnimeToastTone.info
+                            : OmnimeToastTone.success,
                       );
                     },
               style: FilledButton.styleFrom(

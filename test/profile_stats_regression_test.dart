@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,8 @@ class _Account extends Fake implements User {
   _Account(this.uid);
   @override
   final String uid;
+  @override
+  Future<void> reload() async {}
   @override
   String? get email => null;
   @override
@@ -167,8 +170,10 @@ class _Collection extends Fake implements CollectionReference<_Data> {
   }) => this;
 
   @override
-  Future<QuerySnapshot<_Data>> get([GetOptions? options]) async =>
-      _Snapshot(empty: true);
+  Future<QuerySnapshot<_Data>> get([GetOptions? options]) async {
+    user.queryReads.add(path);
+    return _Snapshot(empty: true);
+  }
 
   @override
   Stream<QuerySnapshot<_Data>> snapshots({
@@ -181,6 +186,8 @@ class _Collection extends Fake implements CollectionReference<_Data> {
 
 // ignore: subtype_of_sealed_class
 class _UserDocument extends Fake implements DocumentReference<_Data> {
+  final docReads = <String>[];
+  final queryReads = <String>[];
   final stored = <String, dynamic>{};
   final updates = <Map<Object, Object?>>[];
   final writes = <String>[];
@@ -190,6 +197,7 @@ class _UserDocument extends Fake implements DocumentReference<_Data> {
 
   @override
   Future<DocumentSnapshot<_Data>> get([GetOptions? options]) async {
+    docReads.add('profile');
     if (reads.isNotEmpty) await reads.removeAt(0).future;
     return _ExistingUser({...stored});
   }
@@ -214,8 +222,10 @@ class _PlaybackDocument extends Fake implements DocumentReference<_Data> {
   final _UserDocument user;
 
   @override
-  Future<DocumentSnapshot<_Data>> get([GetOptions? options]) async =>
-      _ExistingUser(user.playback[(path, id)]);
+  Future<DocumentSnapshot<_Data>> get([GetOptions? options]) async {
+    user.docReads.add(path);
+    return _ExistingUser(user.playback[(path, id)]);
+  }
 
   @override
   Stream<DocumentSnapshot<_Data>> snapshots({
@@ -329,6 +339,268 @@ WatchHistoryEntry episode(int series, int number, int time) {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test(
+    'QTA-01 measures SDK operations for 30 checkpoints without collection scans',
+    () async {
+      for (final hybrid in [false, true]) {
+        const uid = 'test-account';
+        final mode = hybrid ? 'hybrid' : 'legacy';
+        final db = _Store();
+        db.user.stored.addAll({'displayName': 'Pengguna Omnime', 'email': ''});
+        var checkpointWrites = 0;
+        var historyWrites = 0;
+        if (hybrid) {
+          db.user.playback[('watch_store_cutovers', uid)] = {'enabled': true};
+        }
+        final dio = Dio()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (request, handler) {
+                final table = request.uri.pathSegments.last;
+                final args = request.data as Map;
+                final data = switch (table) {
+                  'watch_migration_state' => {
+                    'status': 'ready',
+                    'cursors': <String, String?>{},
+                    'finished': <String>[],
+                  },
+                  'watch_playback_state' => {
+                    'revision': 0,
+                    'history_generation': 0,
+                  },
+                  'save_watch_checkpoint' => {
+                    ...args['p_entry'] as Map,
+                    'revision': ++checkpointWrites,
+                  },
+                  'complete_watch_episode' => {
+                    'applied': ++historyWrites > 0,
+                    'retired_revision': checkpointWrites,
+                  },
+                  _ => throw StateError('Unexpected RPC: $table'),
+                };
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: data,
+                  ),
+                );
+              },
+            ),
+          );
+        final root = await Directory.systemTemp.createTemp(
+          'omnime-watch-usage-',
+        );
+        addTearDown(() => root.delete(recursive: true));
+        final repo = UserProfileRepository(
+          firestore: db,
+          completionOutbox: WatchCompletionOutbox(
+            rootDirectory: () async => root,
+          ),
+          supabaseStore: hybrid
+              ? SupabaseWatchStore(
+                  baseUrl: 'https://fixture.example.org',
+                  anonKey: 'fixture-key',
+                  dio: dio,
+                  tokenProvider: ({bool forceRefresh = false}) async =>
+                      'fixture-token',
+                )
+              : null,
+        );
+        await repo.ensureUserDocument(_Account(uid));
+        final playback = repo.startWatchPlayback(
+          uid: uid,
+          animeId: 'show',
+          episode: 1,
+        );
+        for (var i = 0; i < 30; i++) {
+          await repo.saveWatchProgress(
+            uid: uid,
+            playback: playback,
+            deltaWatchedMinutes: 1,
+            entry: WatchProgressEntry(
+              animeId: 'show',
+              title: 'Show',
+              episodeNumber: 1,
+              episodeLabel: 'EP 1',
+              durationSeconds: 1000,
+              positionSeconds: i * 10,
+              updatedAt: DateTime.utc(2025),
+            ),
+          );
+        }
+        await repo.recordCompletedEpisode(
+          uid: uid,
+          animeId: 'show',
+          title: 'Show',
+          episodeNumber: 1,
+          episodeLabel: 'EP 1',
+          playback: playback,
+          watchedMinutes: 1,
+        );
+        await repo.flushPendingCompletions(uid);
+        expect(db.user.queryReads, isEmpty);
+        expect(
+          db.user.writes.where((x) => x == 'set watch_progress'),
+          hasLength(hybrid ? 0 : 30),
+        );
+        expect(
+          db.user.writes.where((x) => x == 'set watch_history'),
+          hasLength(hybrid ? 0 : 1),
+        );
+        expect(db.user.updates, hasLength(31));
+        expect(checkpointWrites, hybrid ? 30 : 0);
+        expect(historyWrites, hybrid ? 1 : 0);
+        // SDK-level counts exclude listener delivery and are not billing numbers.
+        debugPrintSynchronously(
+          'QTA-01 $mode: document reads=${db.user.docReads.length}, collection queries=${db.user.queryReads.length}, '
+          'watch rows=${db.user.writes.length}, stats writes=${db.user.updates.length}',
+        );
+      }
+    },
+  );
+
+  test(
+    'QTA-01 a checkpoint does not read the Firestore archive before cutover is ready',
+    () async {
+      const uid = 'test-account';
+      final db = _Store();
+      db.user.playback[('watch_store_cutovers', uid)] = {'enabled': true};
+      var archiveReads = 0;
+      final archiveDio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (req, handler) {
+              archiveReads++;
+              handler.resolve(
+                Response<List<dynamic>>(
+                  requestOptions: req,
+                  statusCode: 200,
+                  data: [
+                    {'readTime': '2026-05-01T12:00:00Z'},
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      final supabaseDio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (req, handler) {
+              final endpoint = req.uri.pathSegments.last;
+              final data = switch (endpoint) {
+                'watch_migration_state' => {
+                  'status': 'importing',
+                  'cursors': <String, String?>{},
+                  'finished': <String>[],
+                },
+                'import_watch_page' => {
+                  'status': 'ready',
+                  'cursors': <String, String?>{},
+                  'finished': <String>[],
+                },
+                'save_watch_checkpoint' => {
+                  ...(req.data as Map)['p_entry'] as Map,
+                  'revision': 1,
+                },
+                _ => throw StateError('Unexpected RPC: $endpoint'),
+              };
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: req,
+                  statusCode: 200,
+                  data: data,
+                ),
+              );
+            },
+          ),
+        );
+      final repo = UserProfileRepository(
+        firestore: db,
+        watchArchive: FirestoreWatchArchive(
+          projectId: 'demo-watch',
+          databaseId: '(default)',
+          tokenFor: (_) async => 'fixture-token',
+          dio: archiveDio,
+        ),
+        supabaseStore: SupabaseWatchStore(
+          baseUrl: 'https://fixture.example.org',
+          anonKey: 'fixture-key',
+          dio: supabaseDio,
+          tokenProvider: ({bool forceRefresh = false}) async => 'fixture-token',
+        ),
+      );
+      final result = await repo
+          .saveWatchProgress(
+            uid: uid,
+            entry: WatchProgressEntry(
+              animeId: 'show',
+              title: 'Show',
+              episodeNumber: 1,
+              episodeLabel: 'EP 1',
+              durationSeconds: 100,
+              positionSeconds: 30,
+              updatedAt: DateTime.utc(2025),
+            ),
+          )
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      expect(archiveReads, 0);
+      expect(db.user.writes, isEmpty);
+      expect(result, isA<StateError>());
+    },
+  );
+
+  testWidgets('SUP-08 pulling Profile refreshes all three Supabase lists', (
+    tester,
+  ) async {
+    const tables = ['saved_anime', 'watch_progress', 'watch_history'];
+    final reads = <String, int>{};
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            final table = request.uri.pathSegments.last;
+            expect(tables, contains(table));
+            expect(request.queryParameters['user_id'], 'eq.viewer');
+            reads.update(table, (previous) => previous + 1, ifAbsent: () => 1);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                statusCode: 200,
+                data: [],
+              ),
+            );
+          },
+        ),
+      );
+    final repo = UserProfileRepository(
+      supabaseStore: SupabaseWatchStore(
+        baseUrl: 'https://fixture.example.org',
+        anonKey: 'fixture-key',
+        dio: dio,
+        tokenProvider: ({bool forceRefresh = false}) async => 'fixture-token',
+      ),
+    );
+    final user = _Account('viewer');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          profileUserProvider.overrideWithValue(user),
+          userProfileRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(
+          home: Scaffold(body: ProfileView(onRequestLogout: () {})),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(reads, {for (final table in tables) table: 1});
+    await tester.drag(find.byType(ListView).first, const Offset(0, 450));
+    await tester.pumpAndSettle();
+    expect(reads, {for (final table in tables) table: 2});
+  });
 
   test(
     'failed account lookup retains minutes for the next successful checkpoint',

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -41,6 +42,110 @@ class _MockPostgrestAdapter implements HttpClientAdapter {
 }
 
 void main() {
+  test(
+    'SUP-09 a failed Supabase read emits an error, then a successful empty list',
+    () async {
+      for (final table in ['saved_anime', 'watch_progress', 'watch_history']) {
+        var online = false;
+        final adapter = _MockPostgrestAdapter(
+          (request) => (
+            statusCode: online ? 200 : 503,
+            body: online ? <Object>[] : {'error': 'upstream unavailable'},
+          ),
+        );
+        final store = SupabaseWatchStore(
+          baseUrl: 'https://fixture.example.org',
+          anonKey: 'fixture-key',
+          dio: Dio(BaseOptions(validateStatus: (_) => true))
+            ..httpClientAdapter = adapter,
+          tokenProvider: ({bool forceRefresh = false}) async => 'fixture-token',
+        );
+        final (
+          Stream<List<Object>> stream,
+          Future<List<Object>> Function() refresh,
+        ) = switch (table) {
+          'saved_anime' => (
+            store.watchSavedAnime('viewer'),
+            () => store.refreshSavedAnime('viewer'),
+          ),
+          'watch_progress' => (
+            store.watchContinueWatching('viewer'),
+            () => store.refreshContinueWatching('viewer'),
+          ),
+          _ => (
+            store.watchHistory('viewer'),
+            () => store.refreshWatchHistory('viewer'),
+          ),
+        };
+        final first = Completer<Object>();
+        final changes = <Object>[];
+        void record(Object event) {
+          changes.add(event);
+          if (!first.isCompleted) first.complete(event);
+        }
+
+        final sub = stream.listen(record, onError: record);
+        try {
+          expect(
+            await first.future.timeout(const Duration(seconds: 2)),
+            isA<Exception>(),
+            reason: table,
+          );
+          online = true;
+          expect(await refresh(), isEmpty);
+          await Future<void>.delayed(Duration.zero);
+          expect(changes, [isA<Exception>(), isEmpty], reason: table);
+        } finally {
+          await sub.cancel();
+        }
+      }
+    },
+  );
+
+  test(
+    'SUP-09 a timeout preserves the last bookmark list for the same account',
+    () async {
+      var timedOut = false;
+      final requests = _MockPostgrestAdapter((request) {
+        if (timedOut) {
+          throw DioException(
+            requestOptions: request,
+            type: DioExceptionType.receiveTimeout,
+          );
+        }
+        return (
+          statusCode: 200,
+          body: [
+            {'anime_id': 'saved-title'},
+          ],
+        );
+      });
+      final store = SupabaseWatchStore(
+        baseUrl: 'https://fixture.example.org',
+        anonKey: 'fixture-key',
+        dio: Dio()..httpClientAdapter = requests,
+        tokenProvider: ({bool forceRefresh = false}) async => 'fixture-token',
+      );
+      expect(
+        (await store.refreshSavedAnime('viewer')).single.id,
+        'saved-title',
+      );
+      timedOut = true;
+      await expectLater(
+        store.refreshSavedAnime('viewer'),
+        throwsA(
+          isA<WatchSyncException<SavedAnimeEntry>>()
+              .having((error) => error.uid, 'account', 'viewer')
+              .having(
+                (error) => error.cached?.single.id,
+                'cached title',
+                'saved-title',
+              ),
+        ),
+      );
+    },
+  );
+
   test('isConfigured rejects empty or cleartext http:// URLs', () {
     expect(SupabaseWatchStore(baseUrl: '', anonKey: 'k').isConfigured, isFalse);
     expect(

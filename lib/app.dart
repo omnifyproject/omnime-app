@@ -176,10 +176,12 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           state: state,
           child: Scaffold(
             backgroundColor: const Color(0xFF0A0D16),
-            body: NotificationsView(
-              showBackButton: true,
-              onOpenScheduleTab: () => Navigator.of(context).pop('open_schedule'),
-              onOpenMoviesTab: () => Navigator.of(context).pop('open_movies'),
+            body: Builder(
+              builder: (routeContext) => NotificationsView(
+                showBackButton: true,
+                onOpenScheduleTab: () => Navigator.of(routeContext).pop('open_schedule'),
+                onOpenMoviesTab: () => Navigator.of(routeContext).pop('open_movies'),
+              ),
             ),
           ),
         ),

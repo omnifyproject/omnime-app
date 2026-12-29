@@ -22,6 +22,19 @@ class WatchMigrationState {
   bool get isReady => status == 'ready';
 }
 
+final class WatchSyncException<T> implements Exception {
+  const WatchSyncException(this.uid, this.collection, this.status, this.cached);
+
+  final String uid;
+  final String collection;
+  final int? status;
+  final List<T>? cached;
+
+  @override
+  String toString() =>
+      'Watch sync failed for $collection (${status ?? 'unavailable'})';
+}
+
 /// Lightweight PostgREST client for high-frequency user watch data
 /// (`saved_anime`, `watch_progress`, `watch_history`) stored in Supabase
 /// Postgres and authenticated with Firebase Auth ID Tokens (Supabase
@@ -183,6 +196,47 @@ class SupabaseWatchStore {
   // Saved Anime (`public.saved_anime`)
   // ---------------------------------------------------------------------------
 
+  Future<List<T>> _readList<T>(
+    String uid,
+    String table,
+    Map<String, dynamic> query,
+    List<T>? Function() cached,
+    StreamController<List<T>> Function(String) controller,
+    T Function(Map<String, dynamic>) decode,
+    bool Function(T) hasId,
+  ) async {
+    int? status;
+    try {
+      final res = await _request('GET', table, queryParameters: query);
+      status = res?.statusCode;
+      if (_isOk(res) && res!.data is List) {
+        return (res.data as List<dynamic>)
+            .cast<Map<String, dynamic>>()
+            .map(decode)
+            .where(hasId)
+            .toList(growable: false);
+      }
+    } catch (error) {
+      // A transport exception can include authorization headers.
+      if (error is DioException) status = error.response?.statusCode;
+    }
+    final error = WatchSyncException(uid, table, status, cached());
+    controller(uid).addError(error);
+    throw error;
+  }
+
+  Stream<List<T>> _watchList<T>(
+    List<T>? Function() cached,
+    StreamController<List<T>> events,
+    Future<List<T>> Function() refresh,
+  ) => Stream<List<T>>.multi((sink) {
+    final rows = cached();
+    if (rows != null) sink.add(rows);
+    final sub = events.stream.listen(sink.add, onError: sink.addError);
+    sink.onCancel = sub.cancel;
+    unawaited(refresh().then<void>((_) {}, onError: (Object _) {}));
+  });
+
   StreamController<List<SavedAnimeEntry>> _savedControllerFor(String uid) =>
       _savedControllers.putIfAbsent(
         uid,
@@ -201,49 +255,34 @@ class SupabaseWatchStore {
   }
 
   Future<List<SavedAnimeEntry>> refreshSavedAnime(String uid) async {
-    final res = await _request(
-      'GET',
+    final snapshot = _savedCache[uid];
+    final list = await _readList(
+      uid,
       'saved_anime',
-      queryParameters: <String, dynamic>{
+      <String, dynamic>{
         'select':
             'anime_id,title,poster_url,type,status,rating,genres,views,current_episode,saved_at',
         'user_id': 'eq.$uid',
         'order': 'saved_at.desc',
         'limit': '$maxSavedAnimeItems',
       },
+      () => _savedCache[uid],
+      _savedControllerFor,
+      SavedAnimeEntry.fromSupabaseJson,
+      (row) => row.id.isNotEmpty,
     );
-    if (!_isOk(res) || res!.data is! List) {
-      return _savedCache[uid] ?? const <SavedAnimeEntry>[];
+    if (!identical(snapshot, _savedCache[uid])) {
+      return _savedCache[uid] ?? const [];
     }
-    final list = (res.data as List<dynamic>)
-        .whereType<Map<String, dynamic>>()
-        .map(SavedAnimeEntry.fromSupabaseJson)
-        .where((e) => e.id.isNotEmpty)
-        .toList(growable: false);
     _emitSaved(uid, list);
     return list;
   }
 
-  Stream<List<SavedAnimeEntry>> watchSavedAnime(String uid) {
-    final ctrl = _savedControllerFor(uid);
-    return Stream<List<SavedAnimeEntry>>.multi((sink) {
-      final cached = _savedCache[uid];
-      if (cached != null) {
-        sink.add(cached);
-      }
-      final sub = ctrl.stream.listen(sink.add, onError: (_) {});
-      unawaited(
-        refreshSavedAnime(uid)
-            .then((list) {
-              if (cached == null && !sink.isClosed) {
-                sink.add(list);
-              }
-            })
-            .catchError((Object _) {}),
-      );
-      sink.onCancel = sub.cancel;
-    });
-  }
+  Stream<List<SavedAnimeEntry>> watchSavedAnime(String uid) => _watchList(
+    () => _savedCache[uid],
+    _savedControllerFor(uid),
+    () => refreshSavedAnime(uid),
+  );
 
   Future<bool> toggleSavedAnime(
     String uid,
@@ -358,10 +397,10 @@ class SupabaseWatchStore {
 
   Future<List<WatchProgressEntry>> refreshContinueWatching(String uid) async {
     final generation = _progressGeneration[uid];
-    final res = await _request(
-      'GET',
+    final list = await _readList(
+      uid,
       'watch_progress',
-      queryParameters: <String, dynamic>{
+      <String, dynamic>{
         'select':
             'anime_id,title,poster_url,banner_url,episode_number,episode_label,position_seconds,duration_seconds,updated_at,revision',
         'user_id': 'eq.$uid',
@@ -369,41 +408,24 @@ class SupabaseWatchStore {
         'order': 'updated_at.desc',
         'limit': '$maxContinueWatchingItems',
       },
+      () => _progressCache[uid],
+      _progressControllerFor,
+      WatchProgressEntry.fromSupabaseJson,
+      (row) => row.animeId.isNotEmpty,
     );
-    if (generation != _progressGeneration[uid] ||
-        !_isOk(res) ||
-        res!.data is! List) {
-      return _progressCache[uid] ?? const <WatchProgressEntry>[];
+    if (generation != _progressGeneration[uid]) {
+      return _progressCache[uid] ?? const [];
     }
-    final list = (res.data as List<dynamic>)
-        .whereType<Map<String, dynamic>>()
-        .map(WatchProgressEntry.fromSupabaseJson)
-        .where((e) => e.animeId.isNotEmpty)
-        .toList(growable: false);
     _emitProgress(uid, list);
     return list;
   }
 
-  Stream<List<WatchProgressEntry>> watchContinueWatching(String uid) {
-    final ctrl = _progressControllerFor(uid);
-    return Stream<List<WatchProgressEntry>>.multi((sink) {
-      final cached = _progressCache[uid];
-      if (cached != null) {
-        sink.add(cached);
-      }
-      final sub = ctrl.stream.listen(sink.add, onError: (_) {});
-      unawaited(
-        refreshContinueWatching(uid)
-            .then((list) {
-              if (cached == null && !sink.isClosed) {
-                sink.add(list);
-              }
-            })
-            .catchError((Object _) {}),
+  Stream<List<WatchProgressEntry>> watchContinueWatching(String uid) =>
+      _watchList(
+        () => _progressCache[uid],
+        _progressControllerFor(uid),
+        () => refreshContinueWatching(uid),
       );
-      sink.onCancel = sub.cancel;
-    });
-  }
 
   Future<({int revision, int generation})> readPlaybackState(
     String uid,
@@ -505,52 +527,33 @@ class SupabaseWatchStore {
 
   Future<List<WatchHistoryEntry>> refreshWatchHistory(String uid) async {
     final clearMarker = _historyClearMarkers[uid];
-    final res = await _request(
-      'GET',
+    final list = await _readList(
+      uid,
       'watch_history',
-      queryParameters: <String, dynamic>{
+      <String, dynamic>{
         'select':
             'entry_id,anime_id,title,poster_url,episode_number,episode_label,watched_minutes,watched_at',
         'user_id': 'eq.$uid',
         'order': 'watched_at.desc',
         'limit': '$maxWatchHistoryItems',
       },
+      () => _historyCache[uid],
+      _historyControllerFor,
+      WatchHistoryEntry.fromSupabaseJson,
+      (row) => row.id.isNotEmpty,
     );
-    if (!_isOk(res) || res!.data is! List) {
-      return _historyCache[uid] ?? const <WatchHistoryEntry>[];
-    }
-    final list = (res.data as List<dynamic>)
-        .whereType<Map<String, dynamic>>()
-        .map(WatchHistoryEntry.fromSupabaseJson)
-        .where((e) => e.id.isNotEmpty)
-        .toList(growable: false);
     if (_historyClearMarkers[uid] != clearMarker) {
-      return _historyCache[uid] ?? const <WatchHistoryEntry>[];
+      return _historyCache[uid] ?? const [];
     }
     _emitHistory(uid, list);
     return list;
   }
 
-  Stream<List<WatchHistoryEntry>> watchHistory(String uid) {
-    final ctrl = _historyControllerFor(uid);
-    return Stream<List<WatchHistoryEntry>>.multi((sink) {
-      final cached = _historyCache[uid];
-      if (cached != null) {
-        sink.add(cached);
-      }
-      final sub = ctrl.stream.listen(sink.add, onError: (_) {});
-      unawaited(
-        refreshWatchHistory(uid)
-            .then((list) {
-              if (cached == null && !sink.isClosed) {
-                sink.add(list);
-              }
-            })
-            .catchError((Object _) {}),
-      );
-      sink.onCancel = sub.cancel;
-    });
-  }
+  Stream<List<WatchHistoryEntry>> watchHistory(String uid) => _watchList(
+    () => _historyCache[uid],
+    _historyControllerFor(uid),
+    () => refreshWatchHistory(uid),
+  );
 
   Future<bool> recordCompletedEpisode({
     required String uid,

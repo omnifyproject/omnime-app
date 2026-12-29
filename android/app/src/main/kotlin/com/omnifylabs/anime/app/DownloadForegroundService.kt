@@ -10,8 +10,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.ResultReceiver
+import androidx.core.content.IntentCompat
 
 /**
  * Lightweight Android Foreground Service (`dataSync`) that keeps the Flutter
@@ -32,7 +37,8 @@ class DownloadForegroundService : Service() {
         private const val CHANNEL_NAME = "Unduhan Episode Omnime"
         private const val CHANNEL_DESC = "Progres unduhan episode offline secara langsung."
         private const val SERVICE_NOTIF_ID = 2999
-        private const val WAKELOCK_TIMEOUT_MS = 30L * 60L * 1000L
+        private const val EXTRA_START_RESULT = "download_start_result"
+        private const val START_ACK_TIMEOUT_MS = 5_000L
 
         @Volatile
         private var activeInstance: DownloadForegroundService? = null
@@ -56,41 +62,61 @@ class DownloadForegroundService : Service() {
             }
         }
 
-        fun start(context: Context, activeCount: Int, currentTitle: String?) {
-            val safeCount = activeCount.coerceAtLeast(1)
-            val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                action = ACTION_START_OR_UPDATE
-                putExtra(EXTRA_ACTIVE_COUNT, safeCount)
-                if (!currentTitle.isNullOrBlank()) {
-                    putExtra(EXTRA_CURRENT_TITLE, currentTitle.trim())
+        fun start(context: Context, activeCount: Int, currentTitle: String?, onResult: (Boolean) -> Unit) {
+            val handler = Handler(Looper.getMainLooper())
+            var answered = false
+            lateinit var timeout: Runnable
+            fun answer(promoted: Boolean) {
+                if (answered) return
+                answered = true
+                handler.removeCallbacks(timeout)
+                onResult(promoted)
+            }
+            val receiver = object : ResultReceiver(handler) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    answer(resultCode == 1)
                 }
             }
+            timeout = Runnable { answer(false) }
+            handler.postDelayed(timeout, START_ACK_TIMEOUT_MS)
+
+            val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                action = ACTION_START_OR_UPDATE
+                putExtra(EXTRA_ACTIVE_COUNT, activeCount.coerceAtLeast(1))
+                putExtra(EXTRA_CURRENT_TITLE, currentTitle?.trim())
+                putExtra(EXTRA_START_RESULT, receiver)
+            }
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Throwable) {
-                // Gracefully ignore ForegroundServiceStartNotAllowedException on API 31+
-                // if triggered while the app is already background-restricted.
+                if (started == null) answer(false)
+            } catch (_: Exception) {
+                answer(false)
             }
         }
 
-        fun stop(context: Context) {
-            try {
-                val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.stopService(intent)
-            } catch (_: Throwable) {
-                // Ignore if service was not running.
+        fun stop(context: Context): Boolean = try {
+            val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                action = ACTION_STOP
             }
+            context.stopService(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val lockHandler = Handler(Looper.getMainLooper())
+    private val cpuRenewal = DownloadWakeLockRenewal(
+        acquire = ::acquireCpuLock,
+        schedule = { task, delay -> lockHandler.postDelayed(task, delay) },
+        cancel = lockHandler::removeCallbacks,
+    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,12 +124,15 @@ class DownloadForegroundService : Service() {
         if (intent?.action == ACTION_STOP) {
             activeInstance = null
             currentForegroundId = SERVICE_NOTIF_ID
+            releaseLocks()
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        activeInstance = this
+        val receiver = intent?.let {
+            IntentCompat.getParcelableExtra(it, EXTRA_START_RESULT, ResultReceiver::class.java)
+        }
         val activeCount = (intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1) ?: 1).coerceAtLeast(1)
         val currentTitle = intent?.getStringExtra(EXTRA_CURRENT_TITLE)?.trim().orEmpty()
 
@@ -114,12 +143,16 @@ class DownloadForegroundService : Service() {
             val notification = buildAnchorNotification(activeCount, currentTitle)
             if (!startForegroundCompat(SERVICE_NOTIF_ID, notification)) {
                 activeInstance = null
+                receiver?.send(0, null)
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
-        acquireLocks()
+        activeInstance = this
+        cpuRenewal.start()
+        acquireWifiLock()
+        receiver?.send(1, null)
         return START_NOT_STICKY
     }
 
@@ -243,7 +276,7 @@ class DownloadForegroundService : Service() {
         return builder.build()
     }
 
-    private fun acquireLocks() {
+    private fun acquireCpuLock(timeoutMs: Long) {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm != null) {
@@ -254,12 +287,14 @@ class DownloadForegroundService : Service() {
                     setReferenceCounted(false)
                     wakeLock = this
                 }
-                wl.acquire(WAKELOCK_TIMEOUT_MS)
+                wl.acquire(timeoutMs)
             }
         } catch (_: Throwable) {
             // Non-fatal if device denies wake lock.
         }
+    }
 
+    private fun acquireWifiLock() {
         try {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             if (wm != null) {
@@ -283,6 +318,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun releaseLocks() {
+        cpuRenewal.stop()
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Throwable) {

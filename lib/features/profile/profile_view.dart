@@ -7,10 +7,12 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/auth/auth_service.dart';
+import '../../core/data/supabase_watch_store.dart';
 import '../../core/models/anime_models.dart';
 import '../../core/models/user_profile_models.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/theme/omnime_colors.dart';
+import '../../core/widgets/app_update_sheet.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
 import '../../core/widgets/omnime_icons.dart';
@@ -21,6 +23,7 @@ import '../detail/anime_detail_screen.dart';
 import '../downloads/downloads_screen.dart';
 import '../player/stream_player_screen.dart';
 import '../settings/app_settings_screen.dart';
+import '../settings/providers/settings_providers.dart';
 import 'providers/profile_providers.dart';
 import 'services/watch_stats_service.dart';
 
@@ -52,8 +55,67 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
   _ProfileFilter _filter = _ProfileFilter.all;
   _SavedSortMode _sortMode = _SavedSortMode.newest;
   bool _manualRefreshing = false;
+  bool _loadingReleaseNotes = false;
   bool _isPointerDown = false;
   bool _armedToRefresh = false;
+
+  Future<void> _handleManualCloudSync() async {
+    HapticFeedback.lightImpact();
+    final result = await ref.read(cloudSyncProvider.notifier).syncNow();
+    if (!mounted) return;
+    if (result.offline) {
+      showOmnimeToast(
+        context,
+        message: 'Kamu sedang offline',
+        subtitle: 'Data akan tersinkron saat koneksi kembali.',
+        icon: LucideIcons.wifi_off,
+        tone: OmnimeToastTone.warning,
+      );
+    } else if (result.ok) {
+      showOmnimeToast(
+        context,
+        message: 'Riwayat & bookmark tersinkron ke Cloud',
+        icon: LucideIcons.cloud_check,
+        tone: OmnimeToastTone.success,
+      );
+    } else if (result.pendingCount > 0) {
+      showOmnimeToast(
+        context,
+        message: '${result.pendingCount} data menunggu sinkronisasi',
+        subtitle: 'Coba lagi beberapa saat.',
+        icon: LucideIcons.cloud_upload,
+        tone: OmnimeToastTone.warning,
+      );
+    } else {
+      showOmnimeToast(
+        context,
+        message: 'Gagal menyinkronkan data',
+        subtitle: 'Periksa koneksi internet lalu coba lagi.',
+        icon: LucideIcons.circle_alert,
+        tone: OmnimeToastTone.error,
+      );
+    }
+  }
+
+  Future<void> _openReleaseNotes() async {
+    if (_loadingReleaseNotes) return;
+    HapticFeedback.lightImpact();
+    setState(() => _loadingReleaseNotes = true);
+    try {
+      final result = await AppUpdateService.fetchCurrentReleaseNotes();
+      if (!mounted) return;
+      await showReleaseNotesSheet(
+        context,
+        version: result.version,
+        notes: result.notes,
+        fromCache: result.fromCache,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loadingReleaseNotes = false);
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -105,22 +167,24 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     setState(() => _manualRefreshing = true);
     _pullOffset.value = 0.0;
 
-    final authService = ref.read(authServiceProvider);
-    final user = authService.currentUser;
+    final user = ref.read(profileUserProvider);
     try {
       await Future.wait<void>([
-        if (user != null)
-          Future.wait<void>([
-            user.reload().timeout(const Duration(seconds: 2)).catchError((_) {}),
-            ref
-                .read(userProfileRepositoryProvider)
-                .ensureUserDocument(user)
-                .timeout(const Duration(seconds: 2))
-                .catchError((_) {}),
-          ]),
+        if (user != null) ...[
+          user.reload().timeout(const Duration(seconds: 2)).catchError((_) {}),
+          ref
+              .read(userProfileRepositoryProvider)
+              .ensureUserDocument(user)
+              .timeout(const Duration(seconds: 2))
+              .catchError((_) {}),
+          ref.read(userProfileRepositoryProvider).refreshWatchData(user.uid),
+        ],
         Future<void>.delayed(const Duration(milliseconds: 650)),
       ]);
     } catch (_) {
+      if (mounted && ref.read(profileUserProvider)?.uid == user?.uid) {
+        _showInfoToast('Gagal menyegarkan data tontonan. Coba lagi.');
+      }
     } finally {
       if (mounted) {
         setState(() => _manualRefreshing = false);
@@ -387,6 +451,14 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     );
   }
 
+  List<T> _watchRows<T>(AsyncValue<List<T>> state, String? uid) {
+    final error = state.asError?.error;
+    if (error is WatchSyncException<T> && error.uid == uid) {
+      return error.cached ?? const [];
+    }
+    return state.valueOrNull ?? const [];
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(profileUserProvider);
@@ -394,15 +466,18 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     final profile =
         ref.watch(userProfileStatsProvider).unwrapPrevious().valueOrNull;
     final stats = profile?.uid == user?.uid ? profile : null;
-    final rawSaved =
-        ref.watch(savedAnimeProvider).unwrapPrevious().valueOrNull ??
-        const <SavedAnimeEntry>[];
-    final continueItems =
-        ref.watch(continueWatchingProvider).unwrapPrevious().valueOrNull ??
-        const <WatchProgressEntry>[];
-    final historyItems =
-        ref.watch(watchHistoryProvider).unwrapPrevious().valueOrNull ??
-        const <WatchHistoryEntry>[];
+    final savedSync = ref.watch(savedAnimeProvider).unwrapPrevious();
+    final progressSync = ref.watch(continueWatchingProvider).unwrapPrevious();
+    final historySync = ref.watch(watchHistoryProvider).unwrapPrevious();
+    final cloudSync = ref.watch(cloudSyncProvider);
+    final appVersion = ref.watch(appVersionProvider).maybeWhen(
+          data: (v) => v == '-' ? '' : 'v$v',
+          orElse: () => '',
+        );
+    final historyFailed = progressSync.hasError || historySync.hasError;
+    final rawSaved = _watchRows(savedSync, user?.uid);
+    final continueItems = _watchRows(progressSync, user?.uid);
+    final historyItems = _watchRows(historySync, user?.uid);
     final localGenreCounts = user == null
         ? const <String, int>{}
         : ref.watch(localGenreCountsProvider(user.uid)).valueOrNull ??
@@ -689,6 +764,15 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                               height: 1,
                               color: Colors.white.withValues(alpha: 0.08),
                             ),
+                            _CloudSyncStrip(
+                              sync: cloudSync,
+                              hasStreamError: historyFailed || savedSync.hasError,
+                              onSyncTap: _handleManualCloudSync,
+                            ),
+                            Container(
+                              height: 1,
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
                             IntrinsicHeight(
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -766,7 +850,9 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                     if (showHistory) ...[
                       _ProfileSectionHeader(
                         title: 'Riwayat Tontonan',
-                        subtitle: 'Terakhir ditonton & progres episode',
+                        subtitle: historyFailed
+                            ? 'Sinkronisasi gagal. Tarik untuk mencoba lagi.'
+                            : 'Terakhir ditonton & progres episode',
                         actionLabel: unifiedHistory.isNotEmpty
                             ? 'Hapus riwayat'
                             : null,
@@ -884,11 +970,14 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                   ],
                                 ),
                               )
-                            : const _ProfileEmptyCard(
+                            : _ProfileEmptyCard(
                                 icon: LucideIcons.history,
-                                title: 'Belum ada riwayat tontonan',
-                                subtitle:
-                                    'Episode yang kamu tonton akan otomatis tercatat di sini.',
+                                title: historyFailed
+                                    ? 'Riwayat belum bisa dimuat'
+                                    : 'Belum ada riwayat tontonan',
+                                subtitle: historyFailed
+                                    ? 'Periksa koneksi lalu tarik untuk mencoba lagi.'
+                                    : 'Episode yang kamu tonton akan otomatis tercatat di sini.',
                               ),
                       ),
                       const SizedBox(height: 24),
@@ -896,9 +985,10 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                     if (showSaved) ...[
                       _ProfileSectionHeader(
                         title: 'Daftar Tersimpan',
-                        subtitle: '$savedCount judul ditandai · Sub Indo',
-                        actionLabel:
-                            savedItems.isNotEmpty ? 'Urutkan' : null,
+                        subtitle: savedSync.hasError
+                            ? 'Sinkronisasi gagal. Tarik untuk mencoba lagi.'
+                            : '$savedCount judul ditandai · Sub Indo',
+                        actionLabel: savedItems.isNotEmpty ? 'Urutkan' : null,
                         actionIcon: LucideIcons.arrow_up_down,
                         onAction: _cycleSortMode,
                       ),
@@ -961,11 +1051,14 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                   ),
                                 ),
                               )
-                            : const _ProfileEmptyCard(
+                            : _ProfileEmptyCard(
                                 icon: LucideIcons.bookmark,
-                                title: 'Daftar tersimpan masih kosong',
-                                subtitle:
-                                    'Ketuk tombol Simpan pada anime di Beranda agar muncul di sini.',
+                                title: savedSync.hasError
+                                    ? 'Daftar tersimpan belum bisa dimuat'
+                                    : 'Daftar tersimpan masih kosong',
+                                subtitle: savedSync.hasError
+                                    ? 'Periksa koneksi lalu tarik untuk mencoba lagi.'
+                                    : 'Ketuk tombol Simpan pada anime di Beranda agar muncul di sini.',
                               ),
                       ),
                       const SizedBox(height: 24),
@@ -1017,6 +1110,20 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                       subtitle:
                                           'Kelola episode siap tonton offline',
                                       actionText: 'Buka ›',
+                                      actionColor: OmnimeColors.accentBlue,
+                                    ),
+                                  ),
+                                  const _RowHairline(),
+                                  InkWell(
+                                    onTap: _openReleaseNotes,
+                                    child: _ProfileActionRow(
+                                      title: 'Catatan Rilis',
+                                      subtitle: _loadingReleaseNotes
+                                          ? 'Memuat catatan rilis...'
+                                          : 'Lihat perubahan di versi ini',
+                                      actionText: appVersion.isNotEmpty
+                                          ? '$appVersion ›'
+                                          : 'Baca ›',
                                       actionColor: OmnimeColors.accentBlue,
                                     ),
                                   ),
@@ -1141,5 +1248,125 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     if (parts.isEmpty) return 'O';
     if (parts.length == 1) return parts[0][0].toUpperCase();
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+  }
+}
+
+class _CloudSyncStrip extends StatelessWidget {
+  const _CloudSyncStrip({
+    required this.sync,
+    required this.hasStreamError,
+    required this.onSyncTap,
+  });
+
+  final CloudSyncState sync;
+  final bool hasStreamError;
+  final VoidCallback onSyncTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectivePhase = (sync.phase == CloudSyncPhase.idle && hasStreamError)
+        ? CloudSyncPhase.error
+        : sync.phase;
+    final (Color dotColor, String label) = switch (effectivePhase) {
+      CloudSyncPhase.syncing => (OmnimeColors.accentBlue, 'Menyinkronkan...'),
+      CloudSyncPhase.synced => (
+          OmnimeColors.successEmerald,
+          'Tersinkron ke Cloud',
+        ),
+      CloudSyncPhase.pending => (
+          const Color(0xFFF59E0B),
+          '${sync.pendingCount} data menunggu sinkron',
+        ),
+      CloudSyncPhase.offline => (OmnimeColors.textMuted, 'Offline'),
+      CloudSyncPhase.error => (OmnimeColors.dangerText, 'Perlu sinkronisasi'),
+      CloudSyncPhase.idle => (
+          OmnimeColors.successEmerald,
+          'Tersinkron ke Cloud',
+        ),
+    };
+    final timeText = formatRelativeSyncTime(sync.lastSyncedAt);
+    final displayText = (timeText.isNotEmpty &&
+            effectivePhase != CloudSyncPhase.syncing)
+        ? '$label · $timeText'
+        : label;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 10),
+      child: Row(
+        children: [
+          if (effectivePhase == CloudSyncPhase.syncing)
+            const SizedBox(
+              width: 10,
+              height: 10,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.6,
+                color: OmnimeColors.accentBlue,
+              ),
+            )
+          else
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              displayText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: effectivePhase == CloudSyncPhase.error
+                    ? OmnimeColors.dangerText
+                    : OmnimeColors.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: effectivePhase == CloudSyncPhase.syncing ? null : onSyncTap,
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: OmnimeColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LucideIcons.refresh_cw,
+                    size: 11,
+                    color: effectivePhase == CloudSyncPhase.syncing
+                        ? OmnimeColors.textMuted
+                        : OmnimeColors.accentBlue,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Sinkronkan',
+                    style: TextStyle(
+                      color: effectivePhase == CloudSyncPhase.syncing
+                          ? OmnimeColors.textMuted
+                          : OmnimeColors.accentBlue,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

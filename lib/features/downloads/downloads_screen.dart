@@ -15,6 +15,7 @@ import '../catalog/catalog_filter_screen.dart';
 import '../detail/anime_detail_screen.dart';
 import '../player/models/stream_models.dart';
 import '../player/stream_player_screen.dart';
+import '../settings/app_settings_screen.dart';
 import '../settings/providers/settings_providers.dart';
 import 'models/download_item.dart';
 import 'providers/downloads_providers.dart';
@@ -251,6 +252,9 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     final activeDownloading = queueItems
         .where((e) => e.status == DownloadStatus.downloading)
         .toList(growable: false);
+    final retryableCount = queueItems
+        .where((e) => e.isFailed || e.waitingForWifi)
+        .length;
     final primaryActive =
         activeDownloading.isNotEmpty ? activeDownloading.first : null;
 
@@ -583,27 +587,116 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                                 letterSpacing: -0.2,
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: OmnimeColors.primaryBlue
-                                    .withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(9999),
-                              ),
-                              child: Text(
-                                networkMetaLabel,
-                                style: const TextStyle(
-                                  color: OmnimeColors.accentBlue,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                final next = !wifiOnly;
+                                ref
+                                    .read(appSettingsProvider.notifier)
+                                    .setWifiOnlyDownload(next);
+                                showOmnimeToast(
+                                  context,
+                                  message: next
+                                      ? 'Unduh hanya di Wi-Fi aktif'
+                                      : 'Unduh di Wi-Fi & seluler aktif',
+                                  icon: next
+                                      ? LucideIcons.wifi
+                                      : LucideIcons.signal,
+                                  tone: OmnimeToastTone.info,
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: OmnimeColors.primaryBlue
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(9999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      wifiOnly
+                                          ? LucideIcons.wifi
+                                          : LucideIcons.signal,
+                                      size: 11,
+                                      color: OmnimeColors.accentBlue,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      networkMetaLabel,
+                                      style: const TextStyle(
+                                        color: OmnimeColors.accentBlue,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
                           ],
                         ),
+                        if (retryableCount > 0) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 36,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                HapticFeedback.lightImpact();
+                                final result = await ref
+                                    .read(downloadsProvider.notifier)
+                                    .retryAllFailed();
+                                if (!context.mounted) return;
+                                if (result.blockedByWifi > 0) {
+                                  showOmnimeToast(
+                                    context,
+                                    message: 'Hubungkan ke Wi-Fi untuk melanjutkan',
+                                    subtitle:
+                                        'Atau matikan "Unduh Hanya di Wi-Fi" di Pengaturan.',
+                                    icon: LucideIcons.wifi_off,
+                                    tone: OmnimeToastTone.warning,
+                                  );
+                                } else if (result.resumed > 0) {
+                                  showOmnimeToast(
+                                    context,
+                                    message:
+                                        'Mencoba ulang ${result.resumed} unduhan',
+                                    icon: LucideIcons.rotate_cw,
+                                    tone: OmnimeToastTone.success,
+                                  );
+                                }
+                              },
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: OmnimeColors.primaryBlue
+                                    .withValues(alpha: 0.12),
+                                foregroundColor: OmnimeColors.accentBlue,
+                                side: BorderSide(
+                                  color: OmnimeColors.accentBlue
+                                      .withValues(alpha: 0.36),
+                                ),
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                              ),
+                              icon: const Icon(
+                                LucideIcons.rotate_cw,
+                                size: 13.5,
+                              ),
+                              label: Text(
+                                'Coba Ulang Semua ($retryableCount)',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         for (int i = 0; i < queueItems.length; i++) ...[
                           _DownloadQueueCard(
@@ -791,14 +884,53 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Text(
-                    'Daftar Unduhan',
-                    style: TextStyle(
-                      color: OmnimeColors.textPrimary,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                      height: 28 / 22,
+                  const Expanded(
+                    child: Text(
+                      'Daftar Unduhan',
+                      style: TextStyle(
+                        color: OmnimeColors.textPrimary,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                        height: 28 / 22,
+                      ),
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Pengaturan Unduhan',
+                    child: GestureDetector(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        final router = GoRouter.maybeOf(context);
+                        if (router != null) {
+                          router.push('/settings');
+                        } else {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const AppSettingsScreen(),
+                            ),
+                          );
+                        }
+                      },
+                      child: SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: LiquidGlassSurface(
+                          borderRadius: BorderRadius.circular(9999),
+                          showShadow: false,
+                          blurSigma: 8,
+                          tintAlpha: 0.28,
+                          borderWidth: 1.1,
+                          child: const Center(
+                            child: Icon(
+                              LucideIcons.settings,
+                              size: 17,
+                              color: OmnimeColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -899,14 +1031,15 @@ class _DownloadQueueCard extends StatelessWidget {
                         maxLines: item.errorMessage?.isNotEmpty == true ? 3 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: isDownloading
+                          color: isDownloading || item.waitingForWifi
                               ? OmnimeColors.accentBlue
-                              : (item.errorMessage?.isNotEmpty == true
+                              : (item.isFailed
                                   ? OmnimeColors.dangerText
                                   : OmnimeColors.textMuted),
                           fontSize: 11.5,
                           fontWeight: isDownloading ||
-                                  item.errorMessage?.isNotEmpty == true
+                                  item.waitingForWifi ||
+                                  item.isFailed
                               ? FontWeight.w500
                               : FontWeight.w400,
                         ),

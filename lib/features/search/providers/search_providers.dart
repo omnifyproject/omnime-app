@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,6 +8,7 @@ import '../../../core/auth/auth_service.dart';
 import '../../../core/data/home_cache_store.dart';
 import '../../../core/data/omnify_repository.dart';
 import '../../../core/models/anime_models.dart';
+import '../../../core/network/omnify_api_client.dart';
 import '../../home/providers/home_providers.dart';
 
 enum SearchResultFilter {
@@ -257,9 +259,20 @@ final searchSuggestionsProvider =
       return buildLocalFallback();
     }
 
+    final cancelToken = CancelToken();
+    ref.onDispose(() {
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('search suggestion superseded');
+      }
+    });
+
     try {
       final repo = ref.read(omnifyRepositoryProvider);
-      final remote = await repo.fetchSearchSuggestions(query: query, limit: 6);
+      final remote = await repo.fetchSearchSuggestions(
+        query: query,
+        limit: 6,
+        cancelToken: cancelToken,
+      );
       if (remote.animeItems.isEmpty && remote.keywordChips.isEmpty) {
         return buildLocalFallback();
       }
@@ -288,6 +301,11 @@ final searchSuggestionsProvider =
         animeItems: mergedItems.take(6).toList(growable: false),
         keywordChips: mergedKw.take(6).toList(growable: false),
       );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) || extractRateLimitException(e) != null) {
+        rethrow;
+      }
+      return buildLocalFallback();
     } catch (_) {
       return buildLocalFallback();
     }
@@ -358,6 +376,13 @@ final searchResultsProvider =
       return localMatches;
     }
 
+    final cancelToken = CancelToken();
+    ref.onDispose(() {
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('search query superseded');
+      }
+    });
+
     try {
       final repo = ref.read(omnifyRepositoryProvider);
       final remote = await repo.searchAnime(
@@ -365,6 +390,7 @@ final searchResultsProvider =
         genre: genre,
         page: 1,
         perPage: 24,
+        cancelToken: cancelToken,
       );
       if (remote.isEmpty) return localMatches;
 
@@ -378,7 +404,7 @@ final searchResultsProvider =
       // Pre-warm similar recommendations & top visible synopses immediately
       // (bounded to 900ms) so frame #0 renders real descriptions and accurate
       // "Serupa dengan pencarianmu" recommendations without flashing fallbacks.
-      if (merged.isNotEmpty) {
+      if (merged.isNotEmpty && !cancelToken.isCancelled) {
         final firstId = merged.first.id.trim();
         final warmupTasks = <Future<void>>[];
         if (firstId.isNotEmpty &&
@@ -413,6 +439,11 @@ final searchResultsProvider =
         final cached = OmnifyRepository.cachedSynopsis(item.id);
         return cached != null ? item.copyWith(synopsis: cached) : item;
       }).toList(growable: false);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) || extractRateLimitException(e) != null) {
+        rethrow;
+      }
+      return localMatches;
     } catch (_) {
       return localMatches;
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import '../../core/models/anime_detail_models.dart';
 import '../../core/models/anime_models.dart';
 import '../../core/models/user_profile_models.dart';
 import '../../core/network/network_status_provider.dart';
+import '../../core/services/system_notification_service.dart';
 import '../../core/theme/omnime_colors.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
@@ -21,6 +23,7 @@ import '../../core/widgets/omnime_toast.dart';
 import '../catalog/catalog_filter_screen.dart';
 import '../downloads/widgets/download_episode_sheet.dart';
 import '../home/providers/home_providers.dart';
+import '../notifications/providers/notifications_providers.dart';
 import '../player/models/stream_models.dart';
 import '../player/stream_player_screen.dart';
 import '../profile/providers/profile_providers.dart';
@@ -173,6 +176,34 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     }
   }
 
+  Future<void> _handleToggleMute(AnimeDetail detail) async {
+    HapticFeedback.selectionClick();
+    final nowMuted = await ref
+        .read(mutedAnimeIdsProvider.notifier)
+        .toggle(detail.id);
+    if (nowMuted) {
+      final homeFeed = ref.read(homeFeedProvider).valueOrNull;
+      if (homeFeed != null) {
+        for (final sched in homeFeed.todaySchedule.items) {
+          if (sched.id == detail.id) {
+            final key =
+                'sched:${homeFeed.todaySchedule.daySlug}:${sched.id}:${sched.episode ?? 0}';
+            unawaited(SystemNotificationService.cancelScheduledNotification(key));
+          }
+        }
+      }
+    }
+    if (!mounted) return;
+    _showToast(
+      nowMuted
+          ? 'Notifikasi judul ini dibisukan'
+          : 'Notifikasi judul ini diaktifkan',
+      subtitle: detail.title,
+      tone: nowMuted ? OmnimeToastTone.info : OmnimeToastTone.success,
+      icon: nowMuted ? LucideIcons.bell_off : LucideIcons.bell,
+    );
+  }
+
   void _openPlayer({
     required AnimeDetail detail,
     required int episodeNumber,
@@ -317,6 +348,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     final detailAsync = ref.watch(animeDetailProvider(_args));
     final isOffline = ref.watch(isOfflineProvider);
     final isSaved = ref.watch(isAnimeSavedProvider(widget.animeId));
+    final isMuted = ref.watch(isAnimeMutedProvider(widget.animeId));
     final continueList =
         ref.watch(continueWatchingProvider).value ??
         const <WatchProgressEntry>[];
@@ -1152,6 +1184,43 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
                       LucideIcons.chevron_left,
                       size: 21,
                       color: OmnimeColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: topPadding + 10,
+            right: 20,
+            child: Semantics(
+              button: true,
+              label: isMuted
+                  ? 'Aktifkan notifikasi judul ini'
+                  : 'Bisukan notifikasi judul ini',
+              child: GestureDetector(
+                onTap: () => _handleToggleMute(detail),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: LiquidGlassSurface(
+                    borderRadius: BorderRadius.circular(9999),
+                    blurSigma: 5.5,
+                    refraction: 0.85,
+                    dispersion: 0.55,
+                    tintAlpha: isMuted ? 0.36 : 0.26,
+                    tintColor: isMuted
+                        ? const Color(0x664A1D24)
+                        : const Color(0x42121521),
+                    borderWidth: 1.25,
+                    child: Center(
+                      child: Icon(
+                        isMuted ? LucideIcons.bell_off : LucideIcons.bell,
+                        size: 19,
+                        color: isMuted
+                            ? OmnimeColors.dangerText
+                            : OmnimeColors.textPrimary,
+                      ),
                     ),
                   ),
                 ),

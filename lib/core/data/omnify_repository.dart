@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
 import '../models/anime_detail_models.dart';
 import '../models/anime_models.dart';
+import '../network/omnify_api_client.dart';
 import '../../features/player/models/stream_models.dart';
 import 'home_cache_store.dart';
 
@@ -732,6 +733,7 @@ class OmnifyRepository {
     int page = 1,
     int perPage = 24,
     String? category,
+    CancelToken? cancelToken,
   }) async {
     final response = await _dio.get<dynamic>(
       '/anime/movies',
@@ -740,6 +742,7 @@ class OmnifyRepository {
         'per_page': perPage,
         if (category != null && category.isNotEmpty) 'category': category,
       },
+      cancelToken: cancelToken,
       options: Options(
         receiveTimeout: const Duration(seconds: 10),
         sendTimeout: const Duration(seconds: 8),
@@ -834,25 +837,38 @@ class OmnifyRepository {
   Future<SearchSuggestionsData> fetchSearchSuggestions({
     required String query,
     int limit = 6,
+    CancelToken? cancelToken,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const SearchSuggestionsData();
 
     // Return /anime/suggest immediately while typing; only fall back to /anime/search if empty.
-    final suggestPayload = await _dio
-        .get<dynamic>(
-          '/anime/suggest',
-          queryParameters: <String, dynamic>{
-            'q': trimmed,
-            'limit': limit,
-          },
-          options: Options(
-            receiveTimeout: const Duration(seconds: 6),
-            sendTimeout: const Duration(seconds: 5),
-          ),
-        )
-        .then<dynamic>((r) => r.data)
-        .catchError((Object _) => null);
+    // Never swallow cancel or 429 errors into a second request.
+    dynamic suggestPayload;
+    try {
+      final response = await _dio.get<dynamic>(
+        '/anime/suggest',
+        queryParameters: <String, dynamic>{
+          'q': trimmed,
+          'limit': limit,
+        },
+        cancelToken: cancelToken,
+        options: Options(
+          receiveTimeout: const Duration(seconds: 6),
+          sendTimeout: const Duration(seconds: 5),
+        ),
+      );
+      suggestPayload = response.data;
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) ||
+          e.response?.statusCode == 429 ||
+          extractRateLimitException(e) != null) {
+        rethrow;
+      }
+      suggestPayload = null;
+    } catch (_) {
+      suggestPayload = null;
+    }
 
     var searchItems = const <AnimeItem>[];
 
@@ -906,21 +922,31 @@ class OmnifyRepository {
     }
 
     if (suggestItems.isEmpty && keywords.isEmpty) {
-      searchItems = await _dio
-          .get<dynamic>(
-            '/anime/search',
-            queryParameters: <String, dynamic>{
-              'q': trimmed,
-              'page': 1,
-              'per_page': 8,
-            },
-            options: Options(
-              receiveTimeout: const Duration(seconds: 7),
-              sendTimeout: const Duration(seconds: 5),
-            ),
-          )
-          .then<List<AnimeItem>>((r) => _parseAnimeList(r.data))
-          .catchError((Object _) => const <AnimeItem>[]);
+      try {
+        final response = await _dio.get<dynamic>(
+          '/anime/search',
+          queryParameters: <String, dynamic>{
+            'q': trimmed,
+            'page': 1,
+            'per_page': 8,
+          },
+          cancelToken: cancelToken,
+          options: Options(
+            receiveTimeout: const Duration(seconds: 7),
+            sendTimeout: const Duration(seconds: 5),
+          ),
+        );
+        searchItems = _parseAnimeList(response.data);
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e) ||
+            e.response?.statusCode == 429 ||
+            extractRateLimitException(e) != null) {
+          rethrow;
+        }
+        searchItems = const <AnimeItem>[];
+      } catch (_) {
+        searchItems = const <AnimeItem>[];
+      }
     }
 
     // Derive keyword hints from searchItems if /anime/suggest returned objects or empty
@@ -1014,6 +1040,7 @@ class OmnifyRepository {
     String? genre,
     int page = 1,
     int perPage = 24,
+    CancelToken? cancelToken,
   }) async {
     final trimmed = query.trim();
     final genreTrimmed = genre?.trim();
@@ -1024,8 +1051,15 @@ class OmnifyRepository {
         final movies = await fetchMoviesCatalogPage(
           page: page,
           perPage: perPage,
+          cancelToken: cancelToken,
         );
         if (movies.items.isNotEmpty) return movies.items;
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e) ||
+            e.response?.statusCode == 429 ||
+            extractRateLimitException(e) != null) {
+          rethrow;
+        }
       } catch (_) {}
     }
 
@@ -1043,6 +1077,7 @@ class OmnifyRepository {
           'page': page,
           'per_page': perPage,
         },
+        cancelToken: cancelToken,
         options: Options(
           receiveTimeout: const Duration(seconds: 8),
           sendTimeout: const Duration(seconds: 6),
@@ -1050,6 +1085,12 @@ class OmnifyRepository {
       );
       final items = _attachCachedSynopses(_parseAnimeList(response.data));
       if (items.isNotEmpty) return items;
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) ||
+          e.response?.statusCode == 429 ||
+          extractRateLimitException(e) != null) {
+        rethrow;
+      }
     } catch (_) {
       // Fall through to secondary endpoint / genre endpoint
     }
@@ -1063,6 +1104,7 @@ class OmnifyRepository {
             'page': page,
             'per_page': perPage,
           },
+          cancelToken: cancelToken,
           options: Options(
             receiveTimeout: const Duration(seconds: 8),
             sendTimeout: const Duration(seconds: 6),
@@ -1070,6 +1112,12 @@ class OmnifyRepository {
         );
         final items = _attachCachedSynopses(_parseAnimeList(response.data));
         if (items.isNotEmpty) return items;
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e) ||
+            e.response?.statusCode == 429 ||
+            extractRateLimitException(e) != null) {
+          rethrow;
+        }
       } catch (_) {}
     }
 

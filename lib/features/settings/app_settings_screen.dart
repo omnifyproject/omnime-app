@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -13,6 +15,7 @@ import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../downloads/downloads_screen.dart';
 import '../downloads/providers/downloads_providers.dart';
+import '../home/providers/home_providers.dart';
 import '../notifications/providers/notifications_providers.dart';
 import '../profile/providers/profile_providers.dart';
 import '../search/providers/search_providers.dart';
@@ -278,6 +281,100 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
               ],
             ),
           );
+      },
+    );
+  }
+
+  void _openQuietHoursPicker(AppSettingsState current) {
+    HapticFeedback.lightImpact();
+    var startHour = current.quietHoursStartHour;
+    var endHour = current.quietHoursEndHour;
+    showOmnimeGlassSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const OmnimeGlassSheetGrabber(),
+                  const SizedBox(height: 12),
+                  OmnimeGlassSheetHeader(
+                    title: 'Rentang Jam Tenang',
+                    subtitle: 'Tahan pengingat lokal selama jam istirahat',
+                    onClose: () => Navigator.of(sheetContext).pop(),
+                  ),
+                  const SizedBox(height: 14),
+                  _QuietHourStepperRow(
+                    label: 'Mulai',
+                    hour: startHour,
+                    onChanged: (val) => setSheetState(() => startHour = val),
+                  ),
+                  const SizedBox(height: 10),
+                  _QuietHourStepperRow(
+                    label: 'Selesai',
+                    hour: endHour,
+                    onChanged: (val) => setSheetState(() => endHour = val),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Berlaku untuk pengingat jadwal lokal dan notifikasi saat aplikasi dibuka. Push rilis dari server saat aplikasi tertutup mengikuti jadwal 23:00-07:00 WIB.',
+                    style: TextStyle(
+                      color: OmnimeColors.textMuted,
+                      fontSize: 11.5,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: FilledButton(
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        ref.read(appSettingsProvider.notifier).setQuietHours(
+                              enabled: true,
+                              startHour: startHour,
+                              endHour: endHour,
+                            );
+                        unawaited(
+                          NotificationTraySync.syncUnseenToday(
+                            repo: ref.read(omnifyRepositoryProvider),
+                            items: ref.read(notificationItemsProvider),
+                            reminderEnabled: ref.read(releaseReminderEnabledProvider),
+                          ),
+                        );
+                        Navigator.of(sheetContext).pop();
+                        showOmnimeToast(
+                          context,
+                          message:
+                              'Jam tenang: ${startHour.toString().padLeft(2, '0')}:00–${endHour.toString().padLeft(2, '0')}:00',
+                          icon: LucideIcons.moon,
+                          tone: OmnimeToastTone.success,
+                        );
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: OmnimeColors.primaryBlue,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text(
+                        'Simpan Jam Tenang',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
       },
     );
   }
@@ -715,6 +812,37 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
                                 .setEnabled(val);
                           },
                         ),
+                        const _SettingsDivider(),
+                        _SettingsToggleRow(
+                          title: 'Jam Tenang Lokal',
+                          subtitle: settings.quietHoursEnabled
+                              ? 'Aktif · ${settings.quietHoursLabel}'
+                              : 'Hentikan pengingat lokal di jam istirahat',
+                          value: settings.quietHoursEnabled,
+                          onChanged: (val) {
+                            HapticFeedback.selectionClick();
+                            ref
+                                .read(appSettingsProvider.notifier)
+                                .setQuietHours(enabled: val);
+                            unawaited(
+                              NotificationTraySync.syncUnseenToday(
+                                repo: ref.read(omnifyRepositoryProvider),
+                                items: ref.read(notificationItemsProvider),
+                                reminderEnabled: releaseReminderEnabled,
+                              ),
+                            );
+                          },
+                        ),
+                        if (settings.quietHoursEnabled) ...[
+                          const _SettingsDivider(),
+                          _SettingsActionRow(
+                            title: 'Rentang Jam Tenang',
+                            subtitle: 'Atur jam mulai dan selesai',
+                            trailingLabel: '${settings.quietHoursLabel} ›',
+                            trailingColor: OmnimeColors.accentBlue,
+                            onTap: () => _openQuietHoursPicker(settings),
+                          ),
+                        ],
                         const _SettingsDivider(),
                         _SettingsActionRow(
                           title: 'Zona Waktu Jadwal',
@@ -1158,6 +1286,85 @@ class _SettingsInfoRow extends StatelessWidget {
 
     if (onTap == null) return content;
     return InkWell(onTap: onTap, child: content);
+  }
+}
+
+class _QuietHourStepperRow extends StatelessWidget {
+  const _QuietHourStepperRow({
+    required this.label,
+    required this.hour,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int hour;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.08),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: OmnimeColors.textPrimary,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              onChanged((hour - 1 + 24) % 24);
+            },
+            icon: const Icon(
+              LucideIcons.minus,
+              size: 16,
+              color: OmnimeColors.textPrimary,
+            ),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
+          ),
+          SizedBox(
+            width: 58,
+            child: Text(
+              '${hour.toString().padLeft(2, '0')}:00',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: OmnimeColors.accentBlue,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              onChanged((hour + 1) % 24);
+            },
+            icon: const Icon(
+              LucideIcons.plus,
+              size: 16,
+              color: OmnimeColors.textPrimary,
+            ),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
+          ),
+        ],
+      ),
+    );
   }
 }
 

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/services/fcm_notification_service.dart';
+
 const String kOmnifyApiPublicUrl = 'https://anime.omnifylabs.sbs/';
 const MethodChannel _deviceControlsChannel =
     MethodChannel('com.omnifylabs.anime.app/device_controls');
@@ -134,24 +136,39 @@ class AppSettingsState {
     this.autoNextEpisode = true,
     this.wifiOnlyDownload = true,
     this.timezone = ScheduleTimezoneOption.wib,
+    this.quietHoursEnabled = false,
+    this.quietHoursStartHour = 23,
+    this.quietHoursEndHour = 7,
   });
 
   final DefaultVideoQuality defaultQuality;
   final bool autoNextEpisode;
   final bool wifiOnlyDownload;
   final ScheduleTimezoneOption timezone;
+  final bool quietHoursEnabled;
+  final int quietHoursStartHour;
+  final int quietHoursEndHour;
+
+  String get quietHoursLabel =>
+      '${quietHoursStartHour.toString().padLeft(2, '0')}:00–${quietHoursEndHour.toString().padLeft(2, '0')}:00';
 
   AppSettingsState copyWith({
     DefaultVideoQuality? defaultQuality,
     bool? autoNextEpisode,
     bool? wifiOnlyDownload,
     ScheduleTimezoneOption? timezone,
+    bool? quietHoursEnabled,
+    int? quietHoursStartHour,
+    int? quietHoursEndHour,
   }) {
     return AppSettingsState(
       defaultQuality: defaultQuality ?? this.defaultQuality,
       autoNextEpisode: autoNextEpisode ?? this.autoNextEpisode,
       wifiOnlyDownload: wifiOnlyDownload ?? this.wifiOnlyDownload,
       timezone: timezone ?? this.timezone,
+      quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
+      quietHoursStartHour: (quietHoursStartHour ?? this.quietHoursStartHour).clamp(0, 23),
+      quietHoursEndHour: (quietHoursEndHour ?? this.quietHoursEndHour).clamp(0, 23),
     );
   }
 }
@@ -176,11 +193,17 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       final autoNext = prefs.getBool(_keyAutoNext) ?? true;
       final wifiOnly = prefs.getBool(_keyWifiOnly) ?? true;
       final tz = ScheduleTimezoneOption.fromName(prefs.getString(_keyTimezone));
+      final quietEnabled = prefs.getBool(kQuietHoursEnabledPrefKey) ?? false;
+      final quietStart = (prefs.getInt(kQuietHoursStartPrefKey) ?? 23).clamp(0, 23);
+      final quietEnd = (prefs.getInt(kQuietHoursEndPrefKey) ?? 7).clamp(0, 23);
       state = AppSettingsState(
         defaultQuality: quality,
         autoNextEpisode: autoNext,
         wifiOnlyDownload: wifiOnly,
         timezone: tz,
+        quietHoursEnabled: quietEnabled,
+        quietHoursStartHour: quietStart,
+        quietHoursEndHour: quietEnd,
       );
     } catch (_) {
       // Safe no-op in headless widget tests.
@@ -219,6 +242,25 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     } catch (_) {}
   }
 
+  Future<void> setQuietHours({
+    bool? enabled,
+    int? startHour,
+    int? endHour,
+  }) async {
+    final next = state.copyWith(
+      quietHoursEnabled: enabled,
+      quietHoursStartHour: startHour,
+      quietHoursEndHour: endHour,
+    );
+    state = next;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(kQuietHoursEnabledPrefKey, next.quietHoursEnabled);
+      await prefs.setInt(kQuietHoursStartPrefKey, next.quietHoursStartHour);
+      await prefs.setInt(kQuietHoursEndPrefKey, next.quietHoursEndHour);
+    } catch (_) {}
+  }
+
   Future<void> resetAllPreferences() async {
     state = const AppSettingsState();
     try {
@@ -227,6 +269,9 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       await prefs.remove(_keyAutoNext);
       await prefs.remove(_keyWifiOnly);
       await prefs.remove(_keyTimezone);
+      await prefs.remove(kQuietHoursEnabledPrefKey);
+      await prefs.remove(kQuietHoursStartPrefKey);
+      await prefs.remove(kQuietHoursEndPrefKey);
     } catch (_) {}
   }
 }

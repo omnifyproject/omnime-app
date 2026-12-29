@@ -1,8 +1,74 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omnime/core/services/app_update_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _StableReleaseAdapter implements HttpClientAdapter {
+  static const apkUrl =
+      'https://github.com/omnifyproject/omnime-app/releases/download/v1.0.4/Omnime-v1.0.4.apk';
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    expect(options.uri.toString(), AppUpdateService.latestReleaseApiUrl);
+    return ResponseBody.fromString(
+      jsonEncode({
+        'tag_name': 'v1.0.4',
+        'prerelease': false,
+        'assets': [
+          {'name': 'Omnime-v1.0.4.apk', 'browser_download_url': apkUrl},
+        ],
+      }),
+      200,
+      headers: {Headers.contentTypeHeader: ['application/json']},
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('UPD-01 the update check offers the matching stable APK to a beta', () async {
+    const channel = MethodChannel('com.omnifylabs.anime.app/device_controls');
+    final messenger = binding.defaultBinaryMessenger;
+    SharedPreferences.setMockInitialValues({});
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'getAppVersion');
+      return {'version': '1.0.4-beta.1', 'buildNumber': '7'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final result = await AppUpdateService.checkForUpdate(
+      manual: true,
+      releaseAdapter: _StableReleaseAdapter(),
+    );
+
+    expect(result.status, AppUpdateCheckStatus.updateAvailable);
+    expect(result.currentVersion, '1.0.4-beta.1');
+    expect(result.info?.latestVersion, '1.0.4');
+    expect(result.info?.isDirectApk, isTrue);
+    expect(result.info?.downloadUrl, _StableReleaseAdapter.apkUrl);
+  });
+
   group('AppUpdateService.isNewerVersion', () {
+    test('UPD-01 stable outranks the same base beta while metadata does not', () {
+      expect(AppUpdateService.isNewerVersion('v1.0.4', '1.0.4-beta.1+7'), isTrue);
+      expect(AppUpdateService.isNewerVersion('1.0.4-beta.1', '1.0.4'), isFalse);
+      expect(AppUpdateService.isNewerVersion('1.0.4-beta.10', '1.0.4-beta.2'), isTrue);
+      expect(AppUpdateService.isNewerVersion('1.0.4+9', '1.0.4+2'), isFalse);
+      expect(AppUpdateService.isNewerVersion('1.0.4', 'build-unknown'), isFalse);
+      expect(AppUpdateService.isNewerVersion('1.0.4-..', '1.0.3'), isFalse);
+    });
+
     test('detects newer patch, minor, and major versions', () {
       expect(AppUpdateService.isNewerVersion('v1.0.3', '1.0.2'), isTrue);
       expect(AppUpdateService.isNewerVersion('1.1.0', '1.0.9'), isTrue);

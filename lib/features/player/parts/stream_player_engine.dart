@@ -103,7 +103,8 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
 
     final lower = _decoderFallback(error);
     if (lower != null) {
-      _autoSwitchingMirror = true;
+      // Transient decoder fallback must not overwrite the user's saved quality preference.
+      _mutate(() => _autoSwitchingMirror = true);
       try {
         final switched = await _fallbackToAlternateMirror(
           [lower], seekTo: _position, keepCurrentPlaying: false,
@@ -113,7 +114,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
         }
         return switched;
       } finally {
-        _autoSwitchingMirror = false;
+        _mutate(() => _autoSwitchingMirror = false);
       }
     }
 
@@ -126,7 +127,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
     if (candidates.isEmpty) return false;
 
     final nextMirror = candidates.first;
-    _autoSwitchingMirror = true;
+    _mutate(() => _autoSwitchingMirror = true);
     _bufferStallTimer?.cancel();
     _bufferStallTimer = null;
 
@@ -174,7 +175,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
       }
       return false;
     } finally {
-      _autoSwitchingMirror = false;
+      _mutate(() => _autoSwitchingMirror = false);
     }
   }
 
@@ -866,6 +867,16 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
         tone: OmnimeToastTone.warning,
       );
       return;
+    }
+
+    final normalizedLabel = option.label.trim().toLowerCase();
+    final matchedPref = DefaultVideoQuality.values
+        .where((v) => v.label.toLowerCase() == normalizedLabel)
+        .firstOrNull;
+    if (matchedPref != null) {
+      unawaited(
+        ref.read(appSettingsProvider.notifier).setDefaultQuality(matchedPref),
+      );
     }
 
     _mutate(() {

@@ -20,6 +20,12 @@ Migrasi cutover mematikan write tabel langsung pada klien Supabase lama. Pastika
 
 Completion memakai ID playback yang sama dengan checkpoint. Hapus Riwayat menaikkan generasi akun; replay dari generasi sebelumnya diakui tanpa memulihkan riwayat. Jika playback dimulai tanpa generasi yang terkonfirmasi, aplikasi tidak bisa membuktikan bahwa kejadian sebelum sinkronisasi lebih baru dari clear yang sudah dilakukan perangkat lain.
 
+## Anggaran Firestore sebelum menambah akun
+
+Fixture lokal `QTA-01` menjalankan satu bootstrap, 30 checkpoint, dan satu completion per mode. Kedua mode menghasilkan nol query koleksi dari checkpoint. Di akun legacy, fixture mencatat 7 pembacaan dokumen, 31 tulis baris tontonan, dan 31 pembaruan statistik. Di mode hybrid, tercatat 3 pembacaan dokumen, nol tulis baris tontonan di Firestore, dan 31 pembaruan statistik. Angka ini menghitung panggilan SDK fixture, tidak termasuk biaya listener, Rules, receipt, retry jaringan, atau pembacaan impor.
+
+Ukur pemakaian proyek di [Firestore Usage](https://firebase.google.com/docs/firestore/monitor-usage) sebelum dan selama pilot. Simpan jumlah read, write, dan delete per hari, jumlah akun yang diimpor, serta jumlah halaman yang dicoba ulang. Rekam jendela hari dan beban yang sebanding. Pisahkan lonjakan impor satu kali dari penggunaan harian profil dan statistik; angka dashboard bukan tagihan. Jangan tambah akun sebelum baseline dan pilot tersedia serta proyeksi puncak batch berikutnya masih di bawah anggaran proyek.
+
 ## Rollback
 
 Rollback APK memakai build yang mendukung routing yang sama. Biarkan Supabase tetap jadi sumber resmi. Menghapus define atau memasang build lama tidak memindahkan data kembali. Kalau perlu memindahkan data balik, hentikan dulu writer Supabase dengan `status = 'paused'` dan biarkan marker Firestore terpasang. Ekspor dan rekonsiliasi Supabase ke Firestore lewat pekerjaan admin yang terpisah, termasuk penghapusan. Selesaikan antrean completion Supabase yang relevan sebelum memindahkan sumber data; klien tidak mengirim ulang antrean Supabase ke Firestore. Verifikasi salinan sebelum melepas marker. Jangan melepas dua pengaman sekaligus atau menghapus state migrasi untuk mencoba ulang.

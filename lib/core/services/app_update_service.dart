@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:pub_semver/pub_semver.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Metadata for a newer Omnime release published on GitHub Releases.
@@ -56,6 +57,18 @@ class AppUpdateCheckResult {
   final String? errorMessage;
 }
 
+class AppReleaseNotesResult {
+  const AppReleaseNotesResult({
+    required this.version,
+    required this.notes,
+    this.fromCache = false,
+  });
+
+  final String version;
+  final String notes;
+  final bool fromCache;
+}
+
 /// Checks `github.com/omnifyproject/omnime-app` Releases for newer APK builds.
 class AppUpdateService {
   AppUpdateService._();
@@ -66,39 +79,34 @@ class AppUpdateService {
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
   static const String _kLastCheckedMsKey = 'omnime_update_last_checked_ms_v1';
   static const String _kSkippedTagKey = 'omnime_update_skipped_tag_v1';
+  static const String _kReleaseNotesCachePrefix = 'omnime_release_notes_cache_v1_';
   static const Duration _autoCheckCooldown = Duration(hours: 6);
   static const MethodChannel _deviceControlsChannel = MethodChannel(
     'com.omnifylabs.anime.app/device_controls',
   );
 
-  /// Strips leading `v`/`V` and build metadata (`+3`) before numeric comparison.
-  @visibleForTesting
-  static List<int> parseSemVer(String raw) {
-    var clean = raw.trim();
-    if (clean.startsWith('v') || clean.startsWith('V')) {
-      clean = clean.substring(1);
-    }
-    final plusIdx = clean.indexOf('+');
-    if (plusIdx >= 0) clean = clean.substring(0, plusIdx);
-    final dashIdx = clean.indexOf('-');
-    if (dashIdx >= 0) clean = clean.substring(0, dashIdx);
-    final parts = clean.split('.');
-    final nums = <int>[0, 0, 0];
-    for (var i = 0; i < parts.length && i < 3; i++) {
-      nums[i] = int.tryParse(parts[i].trim()) ?? 0;
-    }
-    return nums;
+  // Keep Android build numbers out of release precedence.
+  static final _semanticVersion = RegExp(
+    r'^[vV]?(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})'
+    r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
+  );
+  static final _leadingZero = RegExp(r'^0\d+$');
+
+  static Version? _parseVersion(String label) {
+    final match = _semanticVersion.firstMatch(label.trim());
+    if (match == null) return null;
+    final pre = match[4];
+    if (pre != null && pre.split('.').any(_leadingZero.hasMatch)) return null;
+    return Version(
+      int.parse(match[1]!), int.parse(match[2]!), int.parse(match[3]!), pre: pre,
+    );
   }
 
-  /// Returns true when [candidate] is strictly newer than [current].
   @visibleForTesting
   static bool isNewerVersion(String candidate, String current) {
-    final c = parseSemVer(candidate);
-    final cur = parseSemVer(current);
-    for (var i = 0; i < 3; i++) {
-      if (c[i] != cur[i]) return c[i] > cur[i];
-    }
-    return false;
+    final next = _parseVersion(candidate);
+    final installed = _parseVersion(current);
+    return next != null && installed != null && next.compareTo(installed) > 0;
   }
 
   static final _versionTag = RegExp(
@@ -176,12 +184,93 @@ class AppUpdateService {
         : cleaned;
   }
 
+  static final _releaseNotesTag = RegExp(
+    r'^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})'
+    r'(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
+  );
+
+  /// Fetches release notes for the currently installed app version from GitHub
+  /// Releases, falling back to cached notes or an honest unavailable message.
+  static Future<AppReleaseNotesResult> fetchCurrentReleaseNotes({
+    String? versionOverride,
+    HttpClientAdapter? releaseAdapter,
+  }) async {
+    final currentRaw = versionOverride?.trim().isNotEmpty == true
+        ? versionOverride!.trim()
+        : await readInstalledVersion();
+    final versionLabel = (currentRaw == null || currentRaw.isEmpty)
+        ? '-'
+        : _normalizeVersionLabel(currentRaw);
+    final tag = 'v$versionLabel';
+    if (versionLabel == '-' || !_releaseNotesTag.hasMatch(tag)) {
+      return AppReleaseNotesResult(
+        version: versionLabel,
+        notes: 'Catatan rilis untuk versi ini belum tersedia.',
+      );
+    }
+
+    SharedPreferences? prefs;
+    String? cached;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      cached = prefs.getString('$_kReleaseNotesCachePrefix$tag')?.trim();
+    } catch (_) {}
+
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 6),
+        headers: const <String, String>{
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': 'Omnime-App',
+        },
+      ),
+    );
+    if (releaseAdapter != null) dio.httpClientAdapter = releaseAdapter;
+    try {
+      final url =
+          'https://api.github.com/repos/$_repoOwner/$_repoName/releases/tags/$tag';
+      final response = await dio.get<dynamic>(url);
+      final data = response.data;
+      if (data is Map) {
+        final rawBody = data['body']?.toString().trim() ?? '';
+        if (rawBody.isNotEmpty) {
+          final cleaned = _cleanReleaseNotes(rawBody);
+          try {
+            await prefs?.setString('$_kReleaseNotesCachePrefix$tag', cleaned);
+          } catch (_) {}
+          return AppReleaseNotesResult(
+            version: versionLabel,
+            notes: cleaned,
+          );
+        }
+      }
+    } catch (_) {
+      // Fall back to local cache or unavailable message when offline/unpublished.
+    } finally {
+      dio.close();
+    }
+
+    if (cached != null && cached.isNotEmpty) {
+      return AppReleaseNotesResult(
+        version: versionLabel,
+        notes: cached,
+        fromCache: true,
+      );
+    }
+    return AppReleaseNotesResult(
+      version: versionLabel,
+      notes: 'Catatan rilis untuk v$versionLabel belum tersedia. Periksa koneksi internet lalu coba lagi.',
+    );
+  }
+
   /// Checks GitHub Releases for a newer version.
   ///
   /// When [manual] is false, enforces a 6-hour cooldown and respects the
   /// user's "Lewati versi ini" choice.
   static Future<AppUpdateCheckResult> checkForUpdate({
     bool manual = false,
+    HttpClientAdapter? releaseAdapter,
   }) async {
     final currentRaw = await readInstalledVersion();
     if (currentRaw == null || currentRaw.isEmpty) {
@@ -191,6 +280,14 @@ class AppUpdateService {
       );
     }
     final currentVersion = _normalizeVersionLabel(currentRaw);
+    final installedVersion = _parseVersion(currentRaw);
+    if (installedVersion == null) {
+      return AppUpdateCheckResult(
+        status: AppUpdateCheckStatus.failed,
+        currentVersion: currentVersion,
+        errorMessage: 'Format versi aplikasi tidak valid.',
+      );
+    }
 
     SharedPreferences? prefs;
     try {
@@ -210,17 +307,18 @@ class AppUpdateService {
       }
     }
 
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 6),
+        headers: const <String, String>{
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': 'Omnime-App',
+        },
+      ),
+    );
+    if (releaseAdapter != null) dio.httpClientAdapter = releaseAdapter;
     try {
-      final dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 6),
-          receiveTimeout: const Duration(seconds: 6),
-          headers: const <String, String>{
-            'Accept': 'application/vnd.github+json',
-            'User-Agent': 'Omnime-App',
-          },
-        ),
-      );
       final response = await dio.get<dynamic>(latestReleaseApiUrl);
       final data = response.data;
       if (data is! Map) {
@@ -232,7 +330,8 @@ class AppUpdateService {
       }
 
       final tagName = data['tag_name']?.toString().trim() ?? '';
-      if (!_versionTag.hasMatch(tagName)) {
+      final releaseVersion = _parseVersion(tagName);
+      if (releaseVersion == null || !_versionTag.hasMatch(tagName) || data['prerelease'] == true) {
         return AppUpdateCheckResult(
           status: AppUpdateCheckStatus.failed,
           currentVersion: currentVersion,
@@ -247,7 +346,7 @@ class AppUpdateService {
         );
       } catch (_) {}
 
-      if (!isNewerVersion(tagName, currentVersion)) {
+      if (releaseVersion.compareTo(installedVersion) <= 0) {
         return AppUpdateCheckResult(
           status: AppUpdateCheckStatus.upToDate,
           currentVersion: currentVersion,
@@ -316,6 +415,8 @@ class AppUpdateService {
         currentVersion: currentVersion,
         errorMessage: 'Gagal memeriksa pembaruan. Periksa koneksi internetmu.',
       );
+    } finally {
+      dio.close();
     }
   }
 }

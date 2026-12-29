@@ -169,13 +169,16 @@ class UserProfileRepository {
     _watchRouteExpiry.remove(uid);
   }
 
-  Future<SupabaseWatchStore?> _watchStoreFor(String uid) {
+  Future<SupabaseWatchStore?> _watchStoreFor(
+    String uid, {
+    bool importIfNeeded = false,
+  }) {
     if (_watchRouteExpiry[uid]?.isBefore(DateTime.now()) ?? false) {
       _invalidateWatchRoute(uid);
     }
     final cached = _watchRoutes[uid];
     if (cached != null) return cached;
-    final resolving = _resolveWatchStore(uid);
+    final resolving = _resolveWatchStore(uid, importIfNeeded: importIfNeeded);
     _watchRoutes[uid] = resolving;
     unawaited(
       resolving.then(
@@ -241,7 +244,7 @@ class UserProfileRepository {
         await rows?.cancel();
         if (cancelled || attempt != binding) return;
         try {
-          final store = await _watchStoreFor(uid);
+          final store = await _watchStoreFor(uid, importIfNeeded: true);
           if (cancelled || attempt != binding) return;
           rows =
               (store != null && store.isConfigured
@@ -276,7 +279,10 @@ class UserProfileRepository {
     });
   }
 
-  Future<SupabaseWatchStore?> _resolveWatchStore(String uid) async {
+  Future<SupabaseWatchStore?> _resolveWatchStore(
+    String uid, {
+    required bool importIfNeeded,
+  }) async {
     final db = _db;
     if (db == null) return _supabase;
     final fence = await _watchFence(
@@ -290,6 +296,8 @@ class UserProfileRepository {
 
     var state = await sb.readMigration(uid);
     if (!state.isReady) {
+      if (!importIfNeeded)
+        throw StateError('Watch data import has not completed');
       final history = await _historyState(
         uid,
       )!.get(const GetOptions(source: Source.server));
@@ -502,6 +510,28 @@ class UserProfileRepository {
   /// Toggles an anime inside `users/{uid}/saved/{animeId}`
   /// (or Supabase `public.saved_anime` when configured).
   /// Returns `true` if now saved, `false` if removed.
+  Future<void> refreshWatchData(String uid) async {
+    // Run outbox flush without blocking UI list refresh if local storage is slow.
+    unawaited(flushPendingCompletions(uid));
+    final store = await _watchStoreFor(uid, importIfNeeded: true);
+    if (store == null || !store.isConfigured) return;
+    await Future.wait([
+      store.refreshSavedAnime(uid),
+      store.refreshContinueWatching(uid),
+      store.refreshWatchHistory(uid),
+    ]);
+  }
+
+  Future<int> countPendingCompletions(String uid) async {
+    if (uid.trim().isEmpty) return 0;
+    try {
+      final pending = await _completionOutbox.pending(uid);
+      return pending.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<bool> toggleSavedAnime(String uid, AnimeItem item) async {
     final docId = safeDocId(item.id);
     if (docId.isEmpty) return false;

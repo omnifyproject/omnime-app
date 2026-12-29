@@ -1322,6 +1322,7 @@ void main() {
   testWidgets(
       'StreamPlayerScreen renders Landscape 10, Lock 10b, Episode Drawer, and Floating PiP 08b',
       (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     final container = ProviderContainer();
     addTearDown(container.dispose);
 

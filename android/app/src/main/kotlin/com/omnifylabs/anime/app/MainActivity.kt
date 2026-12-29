@@ -506,12 +506,12 @@ class MainActivity : FlutterActivity() {
                 "startDownloadForegroundService" -> {
                     val activeCount = (call.argument<Int>("activeCount") ?: 1).coerceAtLeast(1)
                     val currentTitle = call.argument<String>("currentTitle")
-                    DownloadForegroundService.start(applicationContext, activeCount, currentTitle)
-                    result.success(true)
+                    DownloadForegroundService.start(applicationContext, activeCount, currentTitle) { promoted ->
+                        result.success(promoted)
+                    }
                 }
                 "stopDownloadForegroundService" -> {
-                    DownloadForegroundService.stop(applicationContext)
-                    result.success(true)
+                    result.success(DownloadForegroundService.stop(applicationContext))
                 }
                 "showPipNotification" -> {
                     pipAnimeId = call.argument<String>("animeId") ?: pipAnimeId
@@ -537,6 +537,13 @@ class MainActivity : FlutterActivity() {
                     result.success(
                         scheduleReminderNotification(id, triggerAtMs, title, body, subText, route)
                     )
+                }
+                "cancelScheduledNotification" -> {
+                    val id = call.argument<Int>("id")
+                    if (id != null) {
+                        cancelScheduledReminderNotification(id)
+                    }
+                    result.success(true)
                 }
                 "cancelAll" -> {
                     val manager =
@@ -2098,6 +2105,24 @@ class MainActivity : FlutterActivity() {
                 result.success(posted)
             }
         }
+    }
+
+    private fun cancelScheduledReminderNotification(id: Int) {
+        val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(this, ScheduleReminderReceiver::class.java).apply {
+            action = ScheduleReminderReceiver.ACTION_SCHEDULE_REMINDER
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_NO_CREATE
+        }
+        val existing = PendingIntent.getBroadcast(this, id, intent, piFlags)
+        if (existing != null) {
+            alarmManager.cancel(existing)
+            existing.cancel()
+        }
+        cancelNotificationById(id)
     }
 
     private fun scheduleReminderNotification(

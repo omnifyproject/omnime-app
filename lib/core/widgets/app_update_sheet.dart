@@ -8,6 +8,78 @@ import '../theme/omnime_colors.dart';
 import 'liquid_glass.dart';
 import 'omnime_toast.dart';
 
+/// Displays a Liquid Glass bottom sheet showing release notes for the current version.
+Future<void> showReleaseNotesSheet(
+  BuildContext context, {
+  required String version,
+  required String notes,
+  bool fromCache = false,
+}) {
+  return showOmnimeGlassSheet<void>(
+    context: context,
+    builder: (sheetContext) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const OmnimeGlassSheetGrabber(),
+            const SizedBox(height: 12),
+            OmnimeGlassSheetHeader(
+              title: 'Catatan Rilis',
+              subtitle: fromCache
+                  ? 'Omnime v$version · Tersimpan offline'
+                  : 'Omnime v$version',
+              onClose: () => Navigator.of(sheetContext).pop(),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 320),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: OmnimeColors.surfaceCard.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+              child: SingleChildScrollView(
+                child: Text(
+                  notes,
+                  style: const TextStyle(
+                    color: OmnimeColors.textSecondary,
+                    fontSize: 12.5,
+                    height: 1.55,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: FilledButton(
+                onPressed: () => Navigator.of(sheetContext).pop(),
+                style: FilledButton.styleFrom(
+                  backgroundColor: OmnimeColors.primaryBlue,
+                  foregroundColor: Colors.white,
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text(
+                  'Tutup',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 /// Displays a Liquid Glass bottom sheet summarizing a newer GitHub Release.
 Future<void> showAppUpdateSheet(
   BuildContext context, {

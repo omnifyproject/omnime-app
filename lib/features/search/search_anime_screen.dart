@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/data/omnify_repository.dart';
 import '../../core/models/anime_models.dart';
 import '../../core/models/user_profile_models.dart';
+import '../../core/network/omnify_api_client.dart';
 import '../../core/theme/omnime_colors.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
@@ -255,7 +256,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       setState(() => _debouncedQuery = '');
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 240), () {
+    _debounce = Timer(const Duration(milliseconds: 350), () {
       if (!mounted) return;
       setState(() => _debouncedQuery = trimmed);
     });
@@ -454,11 +455,15 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     final suggestAsync = (isTypingMode && !isDebouncePending && _debouncedQuery.isNotEmpty)
         ? ref.watch(searchSuggestionsProvider(_debouncedQuery))
         : null;
+    final suggestRateLimit = suggestAsync?.hasError == true
+        ? extractRateLimitException(suggestAsync!.error)
+        : null;
     final isLoadingSuggestions = isTypingMode &&
+        suggestRateLimit == null &&
         (isDebouncePending ||
             suggestAsync == null ||
             suggestAsync.isLoading ||
-            !suggestAsync.hasValue);
+            (!suggestAsync.hasValue && !suggestAsync.hasError));
     final suggestData =
         suggestAsync?.valueOrNull ?? const SearchSuggestionsData();
 
@@ -468,10 +473,14 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     );
     final AsyncValue<List<AnimeItem>>? remoteAsync =
         isResultsMode ? ref.watch(searchResultsProvider(resultsRequest)) : null;
+    final resultsRateLimit = remoteAsync?.hasError == true
+        ? extractRateLimitException(remoteAsync!.error)
+        : null;
     final isFetchingResults = isResultsMode &&
+        resultsRateLimit == null &&
         (remoteAsync == null ||
             remoteAsync.isLoading ||
-            !remoteAsync.hasValue);
+            (!remoteAsync.hasValue && !remoteAsync.hasError));
 
     final effectiveResults =
         remoteAsync?.valueOrNull ?? const <AnimeItem>[];
@@ -573,7 +582,27 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                             const SizedBox(height: 10),
                             if (isLoadingSuggestions)
                               const OmnimeSearchSuggestSkeleton()
-                            else ...[
+                            else if (suggestRateLimit != null) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: OmnimeColors.surfaceCard,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: Colors.amber.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Text(
+                                  suggestRateLimit.message,
+                                  style: const TextStyle(
+                                    color: OmnimeColors.textSecondary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ] else ...[
                               if (suggestData.animeItems.isNotEmpty) ...[
                                 for (final item
                                     in suggestData.animeItems.take(4)) ...[
@@ -656,6 +685,50 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                     if (isFetchingResults)
                       const SliverToBoxAdapter(
                         child: OmnimeSearchResultsSkeleton(),
+                      )
+                    else if (resultsRateLimit != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: OmnimeColors.surfaceCard,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Colors.amber.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  resultsRateLimit.message,
+                                  style: const TextStyle(
+                                    color: OmnimeColors.textPrimary,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                GestureDetector(
+                                  onTap: () => ref.invalidate(
+                                    searchResultsProvider(resultsRequest),
+                                  ),
+                                  child: const Text(
+                                    'Coba lagi',
+                                    style: TextStyle(
+                                      color: OmnimeColors.accentBlue,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       )
                     else ...[
                       SliverToBoxAdapter(

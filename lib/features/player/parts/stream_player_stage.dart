@@ -473,6 +473,7 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
               ),
             if (!inSystemPip &&
                 (_isBuffering ||
+                    _autoSwitchingMirror ||
                     (!_playingOfflineFile && streamAsync.isLoading)) &&
                 !_isSwitchingResolution &&
                 !hasError &&
@@ -484,9 +485,11 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                       !_playingOfflineFile &&
                       (streamAsync.isLoading || _activeStreamData == null),
                   qualityLabel: activeQualityLabel,
-                  bufferedLabel: _duration.inSeconds > 0
-                      ? 'Buffer ${formatPlayerClock(_buffered)}'
-                      : 'Menyiapkan pemutar',
+                  bufferedLabel: _autoSwitchingMirror
+                      ? 'Mencoba sumber cadangan...'
+                      : (_duration.inSeconds > 0
+                          ? 'Buffer ${formatPlayerClock(_buffered)}'
+                          : 'Menyiapkan pemutar'),
                   isLandscape: isLandscape,
                 ),
               ),

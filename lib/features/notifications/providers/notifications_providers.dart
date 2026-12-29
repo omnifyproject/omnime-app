@@ -104,6 +104,73 @@ final releaseReminderEnabledProvider =
   ReleaseReminderToggleNotifier.new,
 );
 
+/// Persists per-title muted anime IDs so muted titles stay hidden from the
+/// inbox, unread badge, foreground pushes, and scheduled airing alarms.
+class MutedAnimeIdsNotifier extends Notifier<Set<String>> {
+  static const int _maxMutedIds = 200;
+
+  @override
+  Set<String> build() {
+    unawaited(_hydrate());
+    return const <String>{};
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(kMutedAnimeIdsPrefKey);
+      if (list != null && list.isNotEmpty) {
+        state = {
+          ...state,
+          ...list.map((e) => e.trim()).where((e) => e.isNotEmpty),
+        };
+      }
+    } catch (_) {}
+  }
+
+  /// Toggles mute state for [animeId]. Returns `true` if now muted.
+  Future<bool> toggle(String animeId) async {
+    final clean = animeId.trim();
+    if (clean.isEmpty) return false;
+    final willMute = !state.contains(clean);
+    final next = <String>{...state};
+    if (willMute) {
+      next.add(clean);
+    } else {
+      next.remove(clean);
+    }
+    state = next;
+    await _persist(next);
+    return willMute;
+  }
+
+  Future<void> clearAll() async {
+    state = const <String>{};
+    await _persist(const <String>{});
+  }
+
+  Future<void> _persist(Set<String> ids) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = ids.length > _maxMutedIds
+          ? ids.toList(growable: false).sublist(ids.length - _maxMutedIds)
+          : ids.toList(growable: false);
+      await prefs.setStringList(kMutedAnimeIdsPrefKey, trimmed);
+    } catch (_) {}
+  }
+}
+
+final mutedAnimeIdsProvider =
+    NotifierProvider<MutedAnimeIdsNotifier, Set<String>>(
+  MutedAnimeIdsNotifier.new,
+);
+
+final isAnimeMutedProvider = Provider.family<bool, String>((ref, animeId) {
+  final clean = animeId.trim();
+  if (clean.isEmpty) return false;
+  return ref.watch(mutedAnimeIdsProvider).contains(clean);
+});
+
 /// Builds the real-time notification feed from live Home feed (latest releases,
 /// donghua updates, today's schedule, newly added movies) prioritized by the
 /// user's Firestore saved anime list.
@@ -114,6 +181,7 @@ final notificationItemsProvider = Provider<List<OmnimeNotificationItem>>((ref) {
   final savedEntries = ref.watch(savedAnimeProvider).valueOrNull ?? const [];
   final savedIds = savedEntries.map((e) => e.id).toSet();
   final readIds = ref.watch(notificationReadIdsProvider);
+  final mutedIds = ref.watch(mutedAnimeIdsProvider);
 
   final todayItems = <OmnimeNotificationItem>[];
   final earlierItems = <OmnimeNotificationItem>[];
@@ -360,7 +428,12 @@ final notificationItemsProvider = Provider<List<OmnimeNotificationItem>>((ref) {
     }
   }
 
-  return <OmnimeNotificationItem>[...todayItems, ...earlierItems];
+  return <OmnimeNotificationItem>[...todayItems, ...earlierItems]
+      .where((item) {
+        final id = item.animeItem?.id.trim() ?? '';
+        return id.isEmpty || !mutedIds.contains(id);
+      })
+      .toList(growable: false);
 });
 
 /// Total unread notification count (drives both `N belum dibaca` and the
@@ -422,7 +495,14 @@ abstract final class NotificationTraySync {
       unawaited(FcmNotificationService.syncTopicSubscription(enabled: true));
 
       // Schedule native background alarms for upcoming schedule reminders today
-      // so they fire at airing time even when the app is closed.
+      // so they fire at airing time even when the app is closed, respecting
+      // per-title mute and local quiet hours.
+      final prefs = await SharedPreferences.getInstance();
+      final mutedIds = (prefs.getStringList(kMutedAnimeIdsPrefKey) ?? const <String>[]).toSet();
+      final quietEnabled = prefs.getBool(kQuietHoursEnabledPrefKey) ?? false;
+      final quietStart = prefs.getInt(kQuietHoursStartPrefKey) ?? 23;
+      final quietEnd = prefs.getInt(kQuietHoursEndPrefKey) ?? 7;
+
       final now = DateTime.now();
       final nowMinutes = now.hour * 60 + now.minute;
       for (final item in items) {
@@ -440,6 +520,17 @@ abstract final class NotificationTraySync {
           airMin % 60,
         );
         final animeId = item.animeItem?.id.trim() ?? '';
+        final suppressed = (animeId.isNotEmpty && mutedIds.contains(animeId)) ||
+            isWithinQuietHours(
+              triggerAt,
+              enabled: quietEnabled,
+              startHour: quietStart,
+              endHour: quietEnd,
+            );
+        if (suppressed) {
+          unawaited(SystemNotificationService.cancelScheduledNotification(item.id));
+          continue;
+        }
         unawaited(
           SystemNotificationService.scheduleNotification(
             stableKey: item.id,
