@@ -11,6 +11,7 @@ import '../../core/models/user_profile_models.dart';
 import '../../core/theme/omnime_colors.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
+import '../../core/widgets/omnime_shimmer.dart';
 import '../detail/anime_detail_screen.dart';
 import '../streak/models/streak_models.dart';
 import '../streak/widgets/community.dart';
@@ -149,15 +150,23 @@ class _RealPublicProfileView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final remoteAsync = ref.watch(publicProfileByIdProvider(userId));
+    final remoteAsync = ref
+        .watch(publicProfileByIdProvider(userId))
+        .unwrapPrevious();
+    final cachedOwn = isOwner
+        ? ref.watch(cachedMyPublicProfileProvider).valueOrNull
+        : null;
     final currentUser = ref.watch(profileUserProvider);
     final repoConfigured =
         ref.watch(publicProfileRepositoryProvider).isSupabaseConfigured;
 
-    final loaded = remoteAsync.valueOrNull;
+    final remoteLoaded = remoteAsync.valueOrNull;
+    final loaded =
+        (remoteLoaded?.userId == userId ? remoteLoaded : null) ??
+        (isOwner && cachedOwn?.userId == userId ? cachedOwn : null);
     final hasOwnerError = isOwner && remoteAsync.hasError && loaded == null;
     final PublicProfile? effective = loaded ??
-        (isOwner && currentUser != null
+        (isOwner && currentUser != null && !remoteAsync.isLoading
             ? buildDraftPublicProfile(
                 uid: currentUser.uid,
                 fallbackDisplayName: resolveProfileDisplayName(
@@ -170,7 +179,7 @@ class _RealPublicProfileView extends ConsumerWidget {
     if (remoteAsync.isLoading && effective == null) {
       return const Scaffold(
         backgroundColor: OmnimeColors.obsidian,
-        body: Center(child: CircularProgressIndicator(color: ice)),
+        body: OmnimePublicProfileSkeleton(),
       );
     }
 
@@ -260,8 +269,9 @@ class _RealPublicProfileView extends ConsumerWidget {
       body: ProfileRefresh(
         key: ValueKey(userId),
         onRefresh: () async {
-          ref.invalidate(publicProfileByIdProvider(userId));
-          await ref.read(publicProfileByIdProvider(userId).future).catchError((_) => null);
+          await ref
+              .refresh(publicProfileByIdProvider(userId).future)
+              .catchError((_) => null);
         },
         child: CustomScrollView(
           physics: const BouncingScrollPhysics(

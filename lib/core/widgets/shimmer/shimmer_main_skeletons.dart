@@ -833,3 +833,213 @@ class OmnimeScheduleRowSkeleton extends StatelessWidget {
     );
   }
 }
+
+class OmnimePublicProfileSkeleton extends StatelessWidget {
+  const OmnimePublicProfileSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final bannerHeight = (MediaQuery.sizeOf(context).width * .59).clamp(
+      210.0,
+      282.0,
+    );
+    return OmnimeShimmerScope(
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        child: Column(
+          children: [
+            SizedBox(
+              height: bannerHeight + 46,
+              child: Stack(
+                children: [
+                  _ShimmerBone(
+                    width: double.infinity,
+                    height: bannerHeight,
+                    radius: 0,
+                    color: const Color(0xFF171C28),
+                  ),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Container(
+                      width: 100,
+                      height: 100,
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                        color: OmnimeColors.obsidian,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const _ShimmerBone(
+                        width: 94,
+                        height: 94,
+                        radius: 999,
+                        color: Color(0xFF1F2433),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
+              child: Column(
+                children: [
+                  const _ShimmerBone(width: 156, height: 26, radius: 8),
+                  const SizedBox(height: 10),
+                  const _ShimmerBone(
+                    width: 240,
+                    height: 14,
+                    radius: 6,
+                    color: Color(0xFF181C28),
+                  ),
+                  const SizedBox(height: 6),
+                  const _ShimmerBone(
+                    width: 180,
+                    height: 14,
+                    radius: 6,
+                    color: Color(0xFF181C28),
+                  ),
+                  const SizedBox(height: 24),
+                  const _ShimmerCardBox(
+                    height: 76,
+                    radius: 20,
+                    child: SizedBox.shrink(),
+                  ),
+                  const SizedBox(height: 26),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: _ShimmerBone(width: 140, height: 20, radius: 6),
+                  ),
+                  const SizedBox(height: 14),
+                  for (int i = 0; i < 3; i++) ...[
+                    const _ShimmerCardBox(
+                      height: 96,
+                      radius: 14,
+                      padding: EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          _Bone(width: 64, height: 72, radius: 10),
+                          SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _Bone(width: 48, height: 11, radius: 4),
+                                SizedBox(height: 8),
+                                _Bone(width: 164, height: 15, radius: 5),
+                                SizedBox(height: 8),
+                                _Bone(
+                                  width: 120,
+                                  height: 12,
+                                  radius: 5,
+                                  color: Color(0xFF181C28),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class OmnimeEditProfileSkeleton extends StatelessWidget {
+  const OmnimeEditProfileSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return OmnimeShimmerScope(
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 196,
+                  child: Stack(
+                    children: [
+                      const _ShimmerBone(
+                        width: double.infinity,
+                        height: 152,
+                        radius: 18,
+                        color: Color(0xFF171C28),
+                      ),
+                      Positioned(
+                        left: 16,
+                        bottom: 0,
+                        child: Container(
+                          width: 88,
+                          height: 88,
+                          padding: const EdgeInsets.all(3),
+                          decoration: const BoxDecoration(
+                            color: OmnimeColors.obsidian,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const _ShimmerBone(
+                            width: 82,
+                            height: 82,
+                            radius: 999,
+                            color: Color(0xFF1F2433),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: _ShimmerBone(width: 100, height: 14, radius: 5),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 60,
+                  child: Row(
+                    children: List<Widget>.generate(
+                      3,
+                      (i) => Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: i < 2 ? 8 : 0),
+                          child: const _ShimmerBone(height: 60, radius: 10),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: _ShimmerBone(width: 112, height: 13, radius: 5),
+                ),
+                const SizedBox(height: 8),
+                const _ShimmerBone(height: 48, radius: 14),
+                const SizedBox(height: 18),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: _ShimmerBone(width: 48, height: 13, radius: 5),
+                ),
+                const SizedBox(height: 8),
+                const _ShimmerBone(height: 92, radius: 14),
+                const SizedBox(height: 18),
+                const _ShimmerBone(height: 66, radius: 16),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

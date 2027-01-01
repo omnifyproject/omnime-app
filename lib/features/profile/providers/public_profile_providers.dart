@@ -17,6 +17,13 @@ final mediaUploadEnabledProvider = Provider<bool>((ref) {
   return ref.watch(publicProfileRepositoryProvider).isMediaUploadConfigured;
 });
 
+/// Reads the last saved local profile snapshot so the real banner renders without a default flash.
+final cachedMyPublicProfileProvider = FutureProvider<PublicProfile?>((ref) async {
+  final user = ref.watch(profileUserProvider);
+  if (user == null) return null;
+  return ref.watch(publicProfileRepositoryProvider).readCachedProfile(user.uid);
+});
+
 /// Fetches the signed-in user's `public_profiles` row from Supabase.
 final myPublicProfileProvider = FutureProvider<PublicProfile?>((ref) async {
   final user = ref.watch(profileUserProvider);
@@ -83,6 +90,7 @@ Future<PublicProfile> saveMyPublicProfile(
   final saved = await ref
       .read(publicProfileRepositoryProvider)
       .saveProfile(profile);
+  ref.invalidate(cachedMyPublicProfileProvider);
   ref.invalidate(myPublicProfileProvider);
   ref.invalidate(publicProfileByIdProvider(saved.userId));
   return saved;

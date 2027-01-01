@@ -13,6 +13,7 @@ import '../../core/models/user_profile_models.dart';
 import '../../core/theme/omnime_colors.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
+import '../../core/widgets/omnime_shimmer.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../streak/widgets/community.dart' show ice, ink, muted;
 import 'providers/profile_providers.dart';
@@ -593,7 +594,7 @@ class _EditPublicProfileScreenState
         ),
       );
     } else if (!_initialized) {
-      content = const Center(child: CircularProgressIndicator(color: ice));
+      content = const OmnimeEditProfileSkeleton();
     } else {
       content = SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),

@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/public_profile_models.dart';
 
@@ -114,6 +116,39 @@ class PublicProfileRepository {
     };
   }
 
+  static String _cacheKeyFor(String uid) =>
+      'omnime_public_profile_v1_${base64Url.encode(utf8.encode(uid))}';
+
+  Future<PublicProfile?> readCachedProfile(String userId) async {
+    final cleanId = userId.trim();
+    if (cleanId.isEmpty) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cacheKeyFor(cleanId));
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final parsed = PublicProfile.fromSupabaseJson(
+        decoded.map((k, v) => MapEntry(k.toString(), v)),
+      );
+      return parsed.userId == cleanId ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeCachedProfile(PublicProfile profile) async {
+    final cleanId = profile.userId.trim();
+    if (cleanId.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = profile.toUpsertPayload()
+        ..['banner_blocked'] = profile.bannerBlocked
+        ..['updated_at'] = profile.updatedAt?.toIso8601String();
+      await prefs.setString(_cacheKeyFor(cleanId), jsonEncode(payload));
+    } catch (_) {}
+  }
+
   /// Returns `null` if unconfigured, missing, or private to another user.
   Future<PublicProfile?> fetchProfile(String userId) async {
     final cleanId = userId.trim();
@@ -139,9 +174,11 @@ class PublicProfileRepository {
     }
     final data = res.data;
     if (data is List && data.isNotEmpty && data.first is Map) {
-      return PublicProfile.fromSupabaseJson(
+      final parsed = PublicProfile.fromSupabaseJson(
         (data.first as Map).map((k, v) => MapEntry(k.toString(), v)),
       );
+      await writeCachedProfile(parsed);
+      return parsed;
     }
     return null;
   }
@@ -174,17 +211,18 @@ class PublicProfileRepository {
       );
     }
     final data = res.data;
+    PublicProfile saved = profile;
     if (data is List && data.isNotEmpty && data.first is Map) {
-      return PublicProfile.fromSupabaseJson(
+      saved = PublicProfile.fromSupabaseJson(
         (data.first as Map).map((k, v) => MapEntry(k.toString(), v)),
       );
-    }
-    if (data is Map) {
-      return PublicProfile.fromSupabaseJson(
+    } else if (data is Map) {
+      saved = PublicProfile.fromSupabaseJson(
         data.map((k, v) => MapEntry(k.toString(), v)),
       );
     }
-    return profile;
+    await writeCachedProfile(saved);
+    return saved;
   }
 
   static bool isManagedAvatarUrl(String? raw) {

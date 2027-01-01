@@ -4,6 +4,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../../core/models/public_profile_models.dart';
 import '../../../core/theme/omnime_colors.dart';
 import '../../../core/widgets/liquid_glass.dart';
+import '../../../core/widgets/omnime_shimmer.dart';
 import '../../streak/models/streak_models.dart';
 import '../../streak/widgets/community.dart';
 import '../../streak/widgets/streak_flame.dart';
@@ -13,15 +14,22 @@ class ProfileBannerImage extends StatelessWidget {
     super.key,
     required this.cover,
     this.imageUrl,
+    this.isLoading = false,
     this.alignment = const Alignment(0, -.62),
   });
 
   final String cover;
   final String? imageUrl;
+  final bool isLoading;
   final Alignment alignment;
 
   @override
   Widget build(BuildContext context) {
+    final shimmer = OmnimeShimmerSurface(
+      borderRadius: BorderRadius.zero,
+      child: Container(color: OmnimeColors.surfaceElevated),
+    );
+    if (isLoading) return shimmer;
     final fallback = Image.asset(
       cover.isEmpty ? kDefaultBannerAsset : cover,
       fit: BoxFit.cover,
@@ -37,7 +45,8 @@ class ProfileBannerImage extends StatelessWidget {
         alignment: alignment,
         fadeInDuration: const Duration(milliseconds: 140),
         fadeOutDuration: Duration.zero,
-        placeholder: (_, _) => fallback,
+        useOldImageOnUrlChange: true,
+        placeholder: (_, _) => shimmer,
         errorWidget: (_, _, _) => fallback,
       );
     }

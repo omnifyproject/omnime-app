@@ -145,9 +145,9 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
               .timeout(const Duration(seconds: 2))
               .catchError((_) {}),
           ref.read(userProfileRepositoryProvider).refreshWatchData(user.uid),
+          ref.refresh(myPublicProfileProvider.future).catchError((_) => null),
         ],
       ]);
-      ref.invalidate(myPublicProfileProvider);
     } catch (_) {
       if (mounted && ref.read(profileUserProvider)?.uid == user?.uid) {
         _showInfoToast('Gagal menyegarkan data tontonan. Coba lagi.');
@@ -480,10 +480,20 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     final progressSync = ref.watch(continueWatchingProvider).unwrapPrevious();
     final historySync = ref.watch(watchHistoryProvider).unwrapPrevious();
     final cloudSync = ref.watch(cloudSyncProvider);
-    final myPublicProfile = ref
+    final myPublicProfileAsync = ref
         .watch(myPublicProfileProvider)
-        .unwrapPrevious()
+        .unwrapPrevious();
+    final cachedPublicProfile = ref
+        .watch(cachedMyPublicProfileProvider)
         .valueOrNull;
+    final remotePublic = myPublicProfileAsync.valueOrNull;
+    final myPublicProfile =
+        (remotePublic?.userId == user?.uid ? remotePublic : null) ??
+        (cachedPublicProfile?.userId == user?.uid ? cachedPublicProfile : null);
+    final bannerLoading =
+        user != null &&
+        myPublicProfile == null &&
+        myPublicProfileAsync.isLoading;
     final streak = ref.watch(mockStreakProvider);
     final streakBoard = ref.watch(
       mockLeaderboardProvider(LeaderboardMetric.streak),
@@ -680,6 +690,7 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                           myPublicProfile?.fallbackAssetBanner ??
                           kDefaultBannerAsset,
                       imageUrl: myPublicProfile?.networkBannerUrl,
+                      isLoading: bannerLoading,
                       alignment: const Alignment(0, -.14),
                     ),
                     const DecoratedBox(
