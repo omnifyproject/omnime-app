@@ -59,6 +59,7 @@ import 'package:omnime/features/search/providers/search_providers.dart';
 import 'package:omnime/features/search/search_anime_screen.dart';
 import 'package:omnime/features/settings/app_settings_screen.dart';
 import 'package:omnime/features/settings/providers/settings_providers.dart';
+import 'package:omnime/features/streak/widgets/streak_flame.dart';
 import 'package:omnime/features/trending/trending_popular_screen.dart';
 import 'package:omnime/features/upcoming/upcoming_anime_screen.dart';
 
@@ -70,6 +71,9 @@ class _LoopbackOverrides extends HttpOverrides {
 }
 
 void main() {
+  setUp(() => StreakFlame.disableAmbientLoopForTesting = true);
+  tearDown(() => StreakFlame.disableAmbientLoopForTesting = false);
+
   testWidgets('OmnimeLogogram paints cleanly for outline and filled states',
       (tester) async {
     await tester.pumpWidget(
@@ -262,8 +266,18 @@ void main() {
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
 
+    final profileScroll = find.descendant(
+      of: find.byType(ProfileView),
+      matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(
+      find.text('Riwayat Tontonan'), 200, scrollable: profileScroll,
+    );
     expect(find.text('Riwayat Tontonan'), findsOneWidget);
     expect(find.text('Lanjutkan Menonton'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Daftar Tersimpan'), 200, scrollable: profileScroll,
+    );
     expect(find.text('Daftar Tersimpan'), findsOneWidget);
     expect(find.text('Tersinkronisasi'), findsNothing);
     expect(find.text('Tes Koneksi API (JWKS)'), findsNothing);
@@ -689,6 +703,9 @@ void main() {
   testWidgets(
       'SearchAnimeScreen renders all 3 Figcraft 07 Search states cleanly',
       (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'omnime_recent_searches_v1': <String>['Steel Ball Run','One Piece'],
+    });
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -702,7 +719,20 @@ void main() {
     // State 1: Default Discovery
     expect(find.text('Pencarian Terakhir'), findsOneWidget);
     expect(find.text('Steel Ball Run'), findsOneWidget);
-    expect(find.text('Paling Banyak Dicari'), findsOneWidget);
+    expect(find.text('Pilihan minggu ini'), findsOneWidget);
+    final firstPick = find.byKey(const ValueKey('pick-0'));
+    final secondPick = find.byKey(const ValueKey('pick-1'));
+    expect(tester.getSize(firstPick).width, greaterThan(tester.getSize(secondPick).width));
+    await tester.tap(secondPick);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(secondPick).width, greaterThan(tester.getSize(firstPick).width));
+    await tester.drag(secondPick, const Offset(100, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(firstPick).width, greaterThan(tester.getSize(secondPick).width));
+    await tester.tap(find.byTooltip('Hapus Steel Ball Run'));
+    await tester.pumpAndSettle();
+    expect(find.text('Steel Ball Run'), findsNothing);
+    expect(find.byTooltip('Hapus One Piece'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('Jelajahi Genre'),
@@ -713,7 +743,15 @@ void main() {
     expect(find.text('Action'), findsOneWidget);
     expect(find.text('Movie'), findsOneWidget);
 
-    // Top bar uses iOS 26 LiquidGlassSurface on both Back orb & Search Bar
+    final covers = <String>{};
+    for (final genre in ['Action', 'Movie', 'Fantasy', 'Romance', 'Mystery', 'Thriller']) {
+      final image = tester.widget<Image>(find.byKey(ValueKey('genre-$genre')));
+      final provider = image.image;
+      final asset = provider is ResizeImage ? provider.imageProvider : provider;
+      expect(covers.add((asset as AssetImage).assetName), isTrue, reason: genre);
+    }
+
+    // Top bar uses iOS 26 LiquidGlassSurface on both orb & Search Bar
     expect(find.byType(LiquidGlassSurface), findsAtLeastNWidgets(2));
 
     // State 2: Typing -> immediately renders Suggest Skeleton before debounce resolves
@@ -733,6 +771,14 @@ void main() {
 
     expect(find.textContaining('hasil untuk "JoJo"'), findsOneWidget);
     expect(find.text('Skor Tertinggi'), findsOneWidget);
+    expect(find.text('Tonton'), findsAtLeastNWidgets(1));
+    await tester.tap(find.byTooltip('Tampilan grid'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SliverGrid), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('omnime_search_grid'), isTrue);
+    await tester.tap(find.byTooltip('Tampilan daftar'));
+    await tester.pumpAndSettle();
     expect(find.text('Tonton'), findsAtLeastNWidgets(1));
   });
 
@@ -1503,6 +1549,9 @@ void main() {
           searchResultsProvider(
             const SearchQueryRequest(query: 'gotoubun'),
           ).overrideWith((ref) async => const <AnimeItem>[queryItem]),
+          searchSuggestionsProvider('gotou').overrideWith(
+            (ref) async => const SearchSuggestionsData(animeItems: [queryItem]),
+          ),
           searchSimilarProvider('gotoubun-test-1')
               .overrideWith((ref) => similarCompleter.future),
           animeSynopsisProvider('gotoubun-test-1').overrideWith(
@@ -1555,6 +1604,12 @@ void main() {
 
     final seeAllText = find.text('Lihat semua hasil untuk "gotou"');
     expect(seeAllText, findsOneWidget);
+    final group = find.byKey(const ValueKey('search-suggestions'));
+    expect(find.descendant(of: group, matching: seeAllText), findsOneWidget);
+    expect(
+      find.descendant(of: group, matching: find.byTooltip('Putar Gotoubun no Hanayome')),
+      findsOneWidget,
+    );
     final seeAllContainer = tester.widget<Container>(
       find.ancestor(of: seeAllText, matching: find.byType(Container)).first,
     );
@@ -1958,6 +2013,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(find.text('Bleach: TYBW · Episode 7'), 200);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Bleach: TYBW · Episode 7'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));

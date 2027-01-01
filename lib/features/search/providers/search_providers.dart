@@ -45,18 +45,12 @@ class SearchQueryRequest {
 
 /// Persistent recent searches controller backed by SharedPreferences.
 class RecentSearchesNotifier extends StateNotifier<List<String>> {
-  RecentSearchesNotifier() : super(_defaultSeeds) {
+  RecentSearchesNotifier() : super(const <String>[]) {
     unawaited(_load());
   }
 
   static const String _storageKey = 'omnime_recent_searches_v1';
   static const int _maxItems = 8;
-  static const List<String> _defaultSeeds = <String>[
-    'Steel Ball Run',
-    'Chainsaw Man',
-    'Black Clover',
-    'One Piece',
-  ];
 
   Future<void> _load() async {
     try {

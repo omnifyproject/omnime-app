@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,11 +27,7 @@ part 'widgets/search_cards.dart';
 
 /// Search screen handling discovery, instant suggestions, and filtered results.
 class SearchAnimeScreen extends ConsumerStatefulWidget {
-  const SearchAnimeScreen({
-    super.key,
-    this.initialQuery,
-    this.initialGenre,
-  });
+  const SearchAnimeScreen({super.key, this.initialQuery, this.initialGenre});
 
   final String? initialQuery;
   final String? initialGenre;
@@ -57,6 +54,33 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
   static const double _refreshTriggerOffset = 68.0;
   final ValueNotifier<double> _pullOffset = ValueNotifier<double>(0.0);
   bool _manualRefreshing = false;
+  bool _grid = false;
+  bool _layoutChosen = false;
+  static const _layoutKey = 'omnime_search_grid';
+  Future<void> _restoreLayout() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (mounted && !_layoutChosen && prefs.getBool(_layoutKey) == true) {
+        setState(() => _grid = true);
+      }
+    } catch (_) {
+      /* Keep the list when storage is unavailable. */
+    }
+  }
+
+  Future<void> _toggleLayout() async {
+    setState(() {
+      _layoutChosen = true;
+      _grid = !_grid;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_layoutKey, _grid);
+    } catch (_) {
+      /* Layout still works for this session. */
+    }
+  }
+
   bool _isPointerDown = false;
   bool _armedToRefresh = false;
 
@@ -64,32 +88,32 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     _GenreTileSpec(
       label: 'Action',
       subtitle: 'Pertarungan',
-      fallbackAsset: 'assets/images/home/trending_2.jpg',
+      artwork: 'assets/images/collage/c_9.jpg',
     ),
     _GenreTileSpec(
       label: 'Movie',
       subtitle: 'Layar lebar',
-      fallbackAsset: 'assets/images/collage/c_1.jpg',
+      artwork: 'assets/images/collage/c_1.png',
     ),
     _GenreTileSpec(
       label: 'Fantasy',
       subtitle: 'Sihir & dunia',
-      fallbackAsset: 'assets/images/home/trending_1.jpg',
+      artwork: 'assets/images/home/trending_1.jpg',
     ),
     _GenreTileSpec(
       label: 'Romance',
       subtitle: 'Kisah cinta',
-      fallbackAsset: 'assets/images/collage/c_9.jpg',
+      artwork: 'assets/images/collage/c_3.jpg',
     ),
     _GenreTileSpec(
       label: 'Mystery',
       subtitle: 'Teka-teki',
-      fallbackAsset: 'assets/images/collage/c_5.jpg',
+      artwork: 'assets/images/home/trending_3.jpg',
     ),
     _GenreTileSpec(
       label: 'Thriller',
       subtitle: 'Tegang',
-      fallbackAsset: 'assets/images/collage/c_4.jpg',
+      artwork: 'assets/images/collage/c_4.jpg',
     ),
   ];
 
@@ -105,6 +129,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeOutCubic,
     );
+    unawaited(_restoreLayout());
     _focusNode.addListener(_handleFocusChange);
 
     final initGenre = widget.initialGenre?.trim();
@@ -197,7 +222,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       } else if (isResultsMode) {
         final currentResults =
             ref.read(searchResultsProvider(resultsRequest)).valueOrNull ??
-                const <AnimeItem>[];
+            const <AnimeItem>[];
         final filtered = _applyResultFilter(currentResults, _selectedFilter);
         ref.invalidate(searchResultsProvider(resultsRequest));
         if (filtered.isNotEmpty && filtered.first.id.isNotEmpty) {
@@ -328,10 +353,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     } else {
       Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) => AnimeDetailScreen(
-            animeId: item.id,
-            seedItem: item,
-          ),
+          builder: (_) => AnimeDetailScreen(animeId: item.id, seedItem: item),
         ),
       );
     }
@@ -339,7 +361,8 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
 
   void _openPlayer(AnimeItem item) {
     if (item.id.trim().isEmpty) return;
-    final continueItems = ref.read(continueWatchingProvider).valueOrNull ??
+    final continueItems =
+        ref.read(continueWatchingProvider).valueOrNull ??
         const <WatchProgressEntry>[];
     openAnimePlayback(context, item, continueList: continueItems);
   }
@@ -392,8 +415,9 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
 
     final scored = <({AnimeItem item, int overlap})>[];
     for (final candidate in pool) {
-      final key =
-          candidate.id.isNotEmpty ? candidate.id : candidate.title.toLowerCase();
+      final key = candidate.id.isNotEmpty
+          ? candidate.id
+          : candidate.title.toLowerCase();
       if (resultIds.contains(key)) continue;
       final overlap = candidate.genres
           .where((g) => targetGenres.contains(g.trim().toLowerCase()))
@@ -418,19 +442,6 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     return chosen.take(4).map((e) => e.item).toList(growable: false);
   }
 
-  AnimeItem? _findArtworkItemForGenre(String genre, List<AnimeItem> pool) {
-    final g = genre.toLowerCase();
-    for (final item in pool) {
-      if (g == 'movie' && item.type.toLowerCase().contains('movie')) {
-        return item;
-      }
-      if (item.genres.any((x) => x.toLowerCase().contains(g))) {
-        return item;
-      }
-    }
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     final topInset = MediaQuery.of(context).padding.top;
@@ -450,15 +461,16 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     final isResultsMode =
         _isSubmitted && (trimmedRaw.isNotEmpty || _activeGenre != null);
 
-    final isDebouncePending =
-        isTypingMode && _debouncedQuery != trimmedRaw;
-    final suggestAsync = (isTypingMode && !isDebouncePending && _debouncedQuery.isNotEmpty)
+    final isDebouncePending = isTypingMode && _debouncedQuery != trimmedRaw;
+    final suggestAsync =
+        (isTypingMode && !isDebouncePending && _debouncedQuery.isNotEmpty)
         ? ref.watch(searchSuggestionsProvider(_debouncedQuery))
         : null;
     final suggestRateLimit = suggestAsync?.hasError == true
         ? extractRateLimitException(suggestAsync!.error)
         : null;
-    final isLoadingSuggestions = isTypingMode &&
+    final isLoadingSuggestions =
+        isTypingMode &&
         suggestRateLimit == null &&
         (isDebouncePending ||
             suggestAsync == null ||
@@ -471,33 +483,36 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       query: _debouncedQuery.isNotEmpty ? _debouncedQuery : trimmedRaw,
       genre: _activeGenre,
     );
-    final AsyncValue<List<AnimeItem>>? remoteAsync =
-        isResultsMode ? ref.watch(searchResultsProvider(resultsRequest)) : null;
+    final AsyncValue<List<AnimeItem>>? remoteAsync = isResultsMode
+        ? ref.watch(searchResultsProvider(resultsRequest))
+        : null;
     final resultsRateLimit = remoteAsync?.hasError == true
         ? extractRateLimitException(remoteAsync!.error)
         : null;
-    final isFetchingResults = isResultsMode &&
+    final isFetchingResults =
+        isResultsMode &&
         resultsRateLimit == null &&
         (remoteAsync == null ||
             remoteAsync.isLoading ||
             (!remoteAsync.hasValue && !remoteAsync.hasError));
 
-    final effectiveResults =
-        remoteAsync?.valueOrNull ?? const <AnimeItem>[];
+    final effectiveResults = remoteAsync?.valueOrNull ?? const <AnimeItem>[];
 
     final filteredResults = isResultsMode
         ? _applyResultFilter(effectiveResults, _selectedFilter)
         : const <AnimeItem>[];
 
-    final firstResultId =
-        filteredResults.isNotEmpty ? filteredResults.first.id : '';
+    final firstResultId = filteredResults.isNotEmpty
+        ? filteredResults.first.id
+        : '';
     final syncCachedSimilar = (isResultsMode && firstResultId.isNotEmpty)
         ? OmnifyRepository.cachedSimilar(firstResultId)
         : null;
     final similarAsync = (isResultsMode && firstResultId.isNotEmpty)
         ? ref.watch(searchSimilarProvider(firstResultId))
         : null;
-    final isLoadingSimilar = isResultsMode &&
+    final isLoadingSimilar =
+        isResultsMode &&
         firstResultId.isNotEmpty &&
         syncCachedSimilar == null &&
         similarAsync != null &&
@@ -514,8 +529,8 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       final candidateSource = remoteSimilar.isNotEmpty
           ? remoteSimilar
           : (isResultsMode
-              ? _buildSimilarItems(results: filteredResults, pool: localPool)
-              : const <AnimeItem>[]);
+                ? _buildSimilarItems(results: filteredResults, pool: localPool)
+                : const <AnimeItem>[]);
       for (final item in candidateSource) {
         final key = item.id.isNotEmpty ? item.id : item.title.toLowerCase();
         if (!resultIds.contains(item.id) && similarIds.add(key)) {
@@ -525,8 +540,8 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       }
     }
 
-    final primarySimilarGenres = filteredResults.isNotEmpty &&
-            filteredResults.first.genres.isNotEmpty
+    final primarySimilarGenres =
+        filteredResults.isNotEmpty && filteredResults.first.genres.isNotEmpty
         ? filteredResults.first.genres.take(2).join(' & ')
         : 'Populer';
 
@@ -542,14 +557,13 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
           child: Stack(
             children: [
               CustomScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
                 ),
                 slivers: [
-                  SliverToBoxAdapter(
-                    child: SizedBox(height: topInset + 70),
-                  ),
+                  SliverToBoxAdapter(child: SizedBox(height: topInset + 70)),
                   if (isTypingMode) ...[
                     SliverToBoxAdapter(
                       child: Padding(
@@ -604,78 +618,103 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                               ),
                             ] else ...[
                               if (suggestData.animeItems.isNotEmpty) ...[
-                                for (final item
-                                    in suggestData.animeItems.take(4)) ...[
-                                  _InstantSuggestionRow(
-                                    anime: item,
-                                    onTap: () => _openAnimeDetail(
-                                      item,
-                                      recordHistory: true,
+                                _SearchGroup(
+                                  children: [
+                                    for (final item
+                                        in suggestData.animeItems.take(4))
+                                      _SearchMatch(
+                                        anime: item,
+                                        query: trimmedRaw,
+                                        onTap: () => _openAnimeDetail(
+                                          item,
+                                          recordHistory: true,
+                                        ),
+                                        onWatch: () {
+                                          _focusNode.unfocus();
+                                          ref
+                                              .read(
+                                                recentSearchesProvider.notifier,
+                                              )
+                                              .addQuery(item.title);
+                                          _openPlayer(item);
+                                        },
+                                      ),
+                                    _SeeAllSearchResultsButton(
+                                      query: trimmedRaw,
+                                      onTap: () => _submitSearch(trimmedRaw),
+                                      embedded: true,
                                     ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                ],
-                              ] else if (suggestData.keywordChips.isNotEmpty) ...[
+                                  ],
+                                ),
+                              ] else if (suggestData
+                                  .keywordChips
+                                  .isNotEmpty) ...[
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 8,
                                   children: suggestData.keywordChips
                                       .take(5)
                                       .map((kw) {
-                                    return GestureDetector(
-                                      onTap: () => _submitSearch(kw),
-                                      child: Container(
-                                        height: 32,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: OmnimeColors.surfaceCard,
-                                          borderRadius:
-                                              BorderRadius.circular(9999),
-                                          border: Border.all(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.09),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(
-                                              LucideIcons.search,
-                                              size: 12,
-                                              color: OmnimeColors.accentBlue,
+                                        return GestureDetector(
+                                          onTap: () => _submitSearch(kw),
+                                          child: Container(
+                                            height: 32,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
                                             ),
-                                            const SizedBox(width: 6),
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 190,
-                                              ),
-                                              child: Text(
-                                                kw,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color:
-                                                      OmnimeColors.textSecondary,
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w500,
+                                            decoration: BoxDecoration(
+                                              color: OmnimeColors.surfaceCard,
+                                              borderRadius:
+                                                  BorderRadius.circular(9999),
+                                              border: Border.all(
+                                                color: Colors.white.withValues(
+                                                  alpha: 0.09,
                                                 ),
                                               ),
                                             ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  }).toList(growable: false),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                  LucideIcons.search,
+                                                  size: 12,
+                                                  color:
+                                                      OmnimeColors.accentBlue,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                ConstrainedBox(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                        maxWidth: 190,
+                                                      ),
+                                                  child: Text(
+                                                    kw,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: OmnimeColors
+                                                          .textSecondary,
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      })
+                                      .toList(growable: false),
                                 ),
                                 const SizedBox(height: 12),
                               ],
-                              const SizedBox(height: 2),
-                              _SeeAllSearchResultsButton(
-                                query: trimmedRaw,
-                                onTap: () => _submitSearch(trimmedRaw),
-                              ),
+                              if (suggestData.animeItems.isEmpty)
+                                _SeeAllSearchResultsButton(
+                                  query: trimmedRaw,
+                                  onTap: () => _submitSearch(trimmedRaw),
+                                ),
                             ],
                           ],
                         ),
@@ -733,7 +772,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                     else ...[
                       SliverToBoxAdapter(
                         child: SizedBox(
-                          height: 36,
+                          height: 48,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -743,51 +782,56 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                             itemBuilder: (context, index) {
                               final filter = SearchResultFilter.values[index];
                               final active = filter == _selectedFilter;
-                              final countForChip = filter ==
-                                      SearchResultFilter.all
+                              final countForChip =
+                                  filter == SearchResultFilter.all
                                   ? effectiveResults.length
                                   : (filter == _selectedFilter
-                                      ? filteredResults.length
-                                      : null);
-                              final chipText = (active &&
+                                        ? filteredResults.length
+                                        : null);
+                              final chipText =
+                                  (active &&
                                       countForChip != null &&
                                       countForChip > 0)
                                   ? '${filter.label} ($countForChip)'
                                   : filter.label;
 
-                              return GestureDetector(
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  setState(() => _selectedFilter = filter);
-                                },
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: active
-                                        ? OmnimeColors.primaryBlue
-                                        : OmnimeColors.surfaceCard,
-                                    borderRadius: BorderRadius.circular(9999),
-                                    border: Border.all(
-                                      color: active
-                                          ? OmnimeColors.primaryBlue
-                                          : Colors.white
-                                              .withValues(alpha: 0.10),
+                              return Semantics(
+                                selected: active,
+                                button: true,
+                                child: InkWell(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() => _selectedFilter = filter);
+                                  },
+                                  child: AnimatedContainer(
+                                    duration:
+                                        MediaQuery.disableAnimationsOf(context)
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 180),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
                                     ),
-                                  ),
-                                  child: Center(
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          width: 2,
+                                          color: active
+                                              ? OmnimeColors.accentBlue
+                                              : Colors.transparent,
+                                        ),
+                                      ),
+                                    ),
                                     child: Text(
                                       chipText,
                                       style: TextStyle(
-                                        color: active
-                                            ? OmnimeColors.textPrimary
-                                            : OmnimeColors.textSecondary,
-                                        fontSize: 12.5,
+                                        fontSize: 14,
                                         fontWeight: active
                                             ? FontWeight.w700
-                                            : FontWeight.w500,
+                                            : FontWeight.w400,
+                                        color: active
+                                            ? Colors.white
+                                            : OmnimeColors.textSecondary,
                                       ),
                                     ),
                                   ),
@@ -799,7 +843,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                       ),
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                          padding: const EdgeInsets.fromLTRB(20, 2, 8, 4),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -818,14 +862,29 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                _selectedFilter == SearchResultFilter.topRated
-                                    ? 'Skor tertinggi'
-                                    : 'Paling relevan',
-                                style: const TextStyle(
-                                  color: OmnimeColors.textMuted,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w400,
+                              if (MediaQuery.sizeOf(context).width >= 370 &&
+                                  MediaQuery.textScalerOf(context).scale(12) <
+                                      16)
+                                Text(
+                                  _selectedFilter == SearchResultFilter.topRated
+                                      ? 'Skor tertinggi'
+                                      : 'Paling relevan',
+                                  style: const TextStyle(
+                                    color: OmnimeColors.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              IconButton(
+                                tooltip: _grid
+                                    ? 'Tampilan daftar'
+                                    : 'Tampilan grid',
+                                onPressed: _toggleLayout,
+                                icon: Icon(
+                                  _grid
+                                      ? Icons.view_list_rounded
+                                      : Icons.grid_view_rounded,
+                                  color: OmnimeColors.accentBlue,
+                                  size: 20,
                                 ),
                               ),
                             ],
@@ -852,29 +911,65 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                           ),
                         )
                       else ...[
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          sliver: SliverList(
-                            delegate: SliverChildBuilderDelegate(
-                              (context, index) {
-                                final item = filteredResults[index];
-                                return Padding(
-                                  padding: EdgeInsets.only(
-                                    bottom: index == filteredResults.length - 1
-                                        ? 0
-                                        : 10,
-                                  ),
-                                  child: _SearchResultCard(
-                                    anime: item,
-                                    onTap: () => _openAnimeDetail(item),
-                                    onWatch: () => _openPlayer(item),
-                                  ),
+                        if (_grid)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            sliver: SliverLayoutBuilder(
+                              builder: (context, constraints) {
+                                final width = constraints.crossAxisExtent;
+                                final scaler = MediaQuery.textScalerOf(context);
+                                final columns =
+                                    (width /
+                                            (scaler.scale(13) > 17 ? 160 : 111))
+                                        .floor()
+                                        .clamp(2, 6);
+                                final posterWidth =
+                                    (width - (columns - 1) * 12) / columns;
+                                return SliverGrid.builder(
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: columns,
+                                        mainAxisSpacing: 16,
+                                        crossAxisSpacing: 12,
+                                        mainAxisExtent:
+                                            posterWidth * 1.45 +
+                                            scaler.scale(13) * 2.5 +
+                                            scaler.scale(11) * 1.25 +
+                                            12,
+                                      ),
+                                  itemCount: filteredResults.length,
+                                  itemBuilder: (context, i) {
+                                    final item = filteredResults[i];
+                                    return _GridPoster(
+                                      item: item,
+                                      onOpen: () => _openAnimeDetail(item),
+                                      onWatch: () => _openPlayer(item),
+                                    );
+                                  },
                                 );
                               },
-                              childCount: filteredResults.length,
+                            ),
+                          )
+                        else
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            sliver: SliverList(
+                              delegate: SliverChildBuilderDelegate((
+                                context,
+                                index,
+                              ) {
+                                final item = filteredResults[index];
+                                return _SearchResultCard(
+                                  featured: index == 0,
+                                  first: index == 1,
+                                  last: index == filteredResults.length - 1,
+                                  anime: item,
+                                  onTap: () => _openAnimeDetail(item),
+                                  onWatch: () => _openPlayer(item),
+                                );
+                              }, childCount: filteredResults.length),
                             ),
                           ),
-                        ),
                         if (isLoadingSimilar || similarItems.isNotEmpty)
                           SliverToBoxAdapter(
                             child: Padding(
@@ -904,18 +999,20 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                   if (isLoadingSimilar)
                                     const _SimilarCardsSkeleton()
                                   else
-                                    for (int i = 0;
-                                        i < similarItems.length;
-                                        i++) ...[
+                                    for (
+                                      int i = 0;
+                                      i < similarItems.length;
+                                      i++
+                                    ) ...[
                                       _SearchResultCard(
+                                        first: i == 0,
+                                        last: i == similarItems.length - 1,
                                         anime: similarItems[i],
                                         onTap: () =>
                                             _openAnimeDetail(similarItems[i]),
                                         onWatch: () =>
                                             _openPlayer(similarItems[i]),
                                       ),
-                                      if (i < similarItems.length - 1)
-                                        const SizedBox(height: 10),
                                     ],
                                 ],
                               ),
@@ -927,7 +1024,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                     if (recentSearches.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                          padding: const EdgeInsets.fromLTRB(20, 0, 0, 18),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -935,89 +1032,104 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Text(
-                                    'Pencarian Terakhir',
-                                    style: TextStyle(
-                                      color: OmnimeColors.textPrimary,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
+                                  const Flexible(
+                                    child: Text(
+                                      'Pencarian Terakhir',
+                                      style: TextStyle(
+                                        color: OmnimeColors.textPrimary,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
-                                  GestureDetector(
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      ref
-                                          .read(recentSearchesProvider.notifier)
-                                          .clearAll();
-                                    },
+                                  TextButton(
+                                    onPressed: () => ref
+                                        .read(recentSearchesProvider.notifier)
+                                        .clearAll(),
                                     child: const Text(
-                                      'Hapus',
+                                      'Hapus semua',
                                       style: TextStyle(
-                                        color: OmnimeColors.textMuted,
+                                        color: OmnimeColors.textSecondary,
                                         fontSize: 12,
-                                        fontWeight: FontWeight.w500,
                                       ),
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: recentSearches.map((term) {
-                                  return GestureDetector(
-                                    onTap: () => _submitSearch(term),
-                                    child: Container(
-                                      height: 34,
-                                      padding: const EdgeInsets.fromLTRB(
-                                        12,
-                                        0,
-                                        13,
-                                        0,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: OmnimeColors.surfaceCard,
-                                        borderRadius:
-                                            BorderRadius.circular(9999),
-                                        border: Border.all(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.09),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    for (final term in recentSearches)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 8,
+                                        ),
+                                        child: Material(
+                                          color: OmnimeColors.surfaceCard,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                          clipBehavior: Clip.antiAlias,
+                                          child: Row(
+                                            children: [
+                                              InkWell(
+                                                onTap: () =>
+                                                    _submitSearch(term),
+                                                child: Container(
+                                                  constraints: BoxConstraints(
+                                                    minHeight: 44,
+                                                    maxWidth:
+                                                        MediaQuery.sizeOf(
+                                                          context,
+                                                        ).width *
+                                                        .59,
+                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        left: 13,
+                                                      ),
+                                                  child: Align(
+                                                    widthFactor: 1,
+                                                    child: Text(
+                                                      term,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color: OmnimeColors
+                                                            .textPrimary,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Hapus $term',
+                                                onPressed: () => ref
+                                                    .read(
+                                                      recentSearchesProvider
+                                                          .notifier,
+                                                    )
+                                                    .removeQuery(term),
+                                                constraints:
+                                                    const BoxConstraints.tightFor(
+                                                      width: 44,
+                                                      height: 44,
+                                                    ),
+                                                icon: const Icon(
+                                                  Icons.close_rounded,
+                                                  size: 15,
+                                                  color: OmnimeColors.textMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            LucideIcons.clock,
-                                            size: 12,
-                                            color: OmnimeColors.textMuted,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          ConstrainedBox(
-                                            constraints: BoxConstraints(
-                                              maxWidth: (MediaQuery.sizeOf(
-                                                        context,
-                                                      ).width -
-                                                      96)
-                                                  .clamp(140.0, 280.0),
-                                            ),
-                                            child: Text(
-                                              term,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Color(0xFFB8C0D0),
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }).toList(growable: false),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -1031,7 +1143,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Paling Banyak Dicari',
+                                'Pilihan minggu ini',
                                 style: TextStyle(
                                   color: OmnimeColors.textPrimary,
                                   fontSize: 18,
@@ -1039,25 +1151,13 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                   letterSpacing: -0.3,
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              const Text(
-                                'Populer di Omnime minggu ini',
-                                style: TextStyle(
-                                  color: OmnimeColors.textMuted,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                              ),
                               const SizedBox(height: 12),
-                              for (int i = 0; i < popularList.length; i++) ...[
-                                _PopularSearchCard(
-                                  anime: popularList[i],
-                                  onTap: () =>
-                                      _openAnimeDetail(popularList[i]),
-                                ),
-                                if (i < popularList.length - 1)
-                                  const SizedBox(height: 10),
-                              ],
+                              _Picks(
+                                onWatch: _openPlayer,
+                                key: ValueKey(popularList.length),
+                                items: popularList,
+                                onOpen: (item) => _openAnimeDetail(item),
+                              ),
                             ],
                           ),
                         ),
@@ -1071,13 +1171,15 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text(
-                                  'Jelajahi Genre',
-                                  style: TextStyle(
-                                    color: OmnimeColors.textPrimary,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.3,
+                                const Flexible(
+                                  child: Text(
+                                    'Jelajahi Genre',
+                                    style: TextStyle(
+                                      color: OmnimeColors.textPrimary,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.3,
+                                    ),
                                   ),
                                 ),
                                 GestureDetector(
@@ -1106,63 +1208,54 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Pilih genre favoritmu',
-                              style: TextStyle(
-                                color: OmnimeColors.textMuted,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
+
                             const SizedBox(height: 12),
-                            for (int row = 0;
-                                row < _genreTiles.length;
-                                row += 2) ...[
-                              Row(
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Column(
                                 children: [
-                                  Expanded(
-                                    child: _GenreExploreCard(
-                                      spec: _genreTiles[row],
-                                      matchedAnime: _findArtworkItemForGenre(
-                                        _genreTiles[row].label,
-                                        localPool,
-                                      ),
-                                      onTap: () => _submitSearch(
-                                        _genreTiles[row].label,
-                                        genre: _genreTiles[row].label,
-                                      ),
+                                  for (
+                                    int i = 0;
+                                    i < _genreTiles.length;
+                                    i += 2
+                                  ) ...[
+                                    if (i != 0) const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        for (int j = 0; j < 2; j++) ...[
+                                          if (j > 0) const SizedBox(width: 4),
+                                          Expanded(
+                                            child: _GenreExploreCard(
+                                              spec: _genreTiles[i + j],
+                                              onTap: () {
+                                                final genre =
+                                                    _genreTiles[i + j].label;
+                                                _submitSearch(
+                                                  genre,
+                                                  genre: genre,
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: (row + 1 < _genreTiles.length)
-                                        ? _GenreExploreCard(
-                                            spec: _genreTiles[row + 1],
-                                            matchedAnime:
-                                                _findArtworkItemForGenre(
-                                              _genreTiles[row + 1].label,
-                                              localPool,
-                                            ),
-                                            onTap: () => _submitSearch(
-                                              _genreTiles[row + 1].label,
-                                              genre: _genreTiles[row + 1].label,
-                                            ),
-                                          )
-                                        : const SizedBox.shrink(),
-                                  ),
+                                  ],
                                 ],
                               ),
-                              if (row + 2 < _genreTiles.length)
-                                const SizedBox(height: 10),
-                            ],
+                            ),
                           ],
                         ),
                       ),
                     ),
                   ],
                   SliverToBoxAdapter(
-                    child: SizedBox(height: bottomInset + 36),
+                    child: SizedBox(
+                      height:
+                          bottomInset +
+                          36 +
+                          MediaQuery.viewInsetsOf(context).bottom,
+                    ),
                   ),
                 ],
               ),
@@ -1288,10 +1381,12 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                 duration: const Duration(milliseconds: 160),
                                 transitionBuilder: (child, anim) =>
                                     ScaleTransition(
-                                  scale: anim,
-                                  child:
-                                      FadeTransition(opacity: anim, child: child),
-                                ),
+                                      scale: anim,
+                                      child: FadeTransition(
+                                        opacity: anim,
+                                        child: child,
+                                      ),
+                                    ),
                                 child: _rawQuery.isNotEmpty
                                     ? GestureDetector(
                                         key: const ValueKey<String>(
@@ -1302,8 +1397,9 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                           width: 26,
                                           height: 26,
                                           decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.14),
+                                            color: Colors.white.withValues(
+                                              alpha: 0.14,
+                                            ),
                                             shape: BoxShape.circle,
                                           ),
                                           child: const Center(
@@ -1351,10 +1447,12 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                                     end: const Alignment(0.25, 1.0),
                                     colors: [
                                       Colors.white.withValues(alpha: 0.14),
-                                      const Color(0xFF161B2A)
-                                          .withValues(alpha: 0.84),
-                                      const Color(0xFF7CB2FF)
-                                          .withValues(alpha: 0.12),
+                                      const Color(
+                                        0xFF161B2A,
+                                      ).withValues(alpha: 0.84),
+                                      const Color(
+                                        0xFF7CB2FF,
+                                      ).withValues(alpha: 0.12),
                                     ],
                                   ),
                                 ),
