@@ -43,6 +43,8 @@ class _GoogleAvatarCircle extends StatelessWidget {
             ? CachedNetworkImage(
                 imageUrl: photoUrl!,
                 fit: BoxFit.cover,
+                memCacheWidth: 228,
+                memCacheHeight: 228,
                 fadeInDuration: const Duration(milliseconds: 180),
                 fadeOutDuration: Duration.zero,
                 placeholderFadeInDuration: Duration.zero,
@@ -566,14 +568,19 @@ class _ProgressPass extends StatelessWidget {
     required this.streak,
     required this.rank,
     required this.levelRank,
+    this.dailyMissionsDone = 0,
+    this.dailyMissionsTotal = 0,
     required this.onTap,
   });
   final StreakState streak;
-  final int rank, levelRank;
+  final int rank, levelRank, dailyMissionsDone, dailyMissionsTotal;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final missionNote = dailyMissionsTotal > 0
+        ? ' · Misi $dailyMissionsDone/$dailyMissionsTotal'
+        : '';
     final days = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -581,11 +588,13 @@ class _ProgressPass extends StatelessWidget {
         Text(
           streak.isMockData
               ? (streak.isLitToday
-                    ? 'Demo · Peringkat #$rank'
-                    : 'Demo · ${streak.minutesRemaining} menit lagi')
+                    ? 'Demo · Peringkat #$rank$missionNote'
+                    : 'Demo · ${streak.minutesRemaining} mnt lagi$missionNote')
               : (streak.isLitToday
-                    ? (rank > 0 ? 'Peringkat #$rank' : 'Api menyala hari ini')
-                    : '${streak.minutesRemaining} menit lagi'),
+                    ? (rank > 0
+                          ? 'Peringkat #$rank$missionNote'
+                          : 'Api menyala$missionNote')
+                    : '${streak.minutesRemaining} mnt lagi$missionNote'),
           style: ink(12, muted, FontWeight.w400),
         ),
       ],
@@ -634,7 +643,8 @@ class _ProgressPass extends StatelessWidget {
                 )
               else ...[
                 Expanded(child: days),
-                level,
+                const SizedBox(width: 8),
+                Flexible(child: level),
               ],
               const SizedBox(width: 10),
               const Icon(LucideIcons.chevron_right, size: 18, color: muted),

@@ -241,8 +241,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/anime/:id',
         pageBuilder: (context, state) {
-          final rawId = state.pathParameters['id'] ?? '';
-          final animeId = Uri.decodeComponent(rawId);
+          final animeId = state.pathParameters['id'] ?? '';
           final seedItem =
               state.extra is AnimeItem ? state.extra! as AnimeItem : null;
           return _slideFadePage(
@@ -257,8 +256,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/watch/:animeId',
         pageBuilder: (context, state) {
-          final rawId = state.pathParameters['animeId'] ?? '';
-          final animeId = Uri.decodeComponent(rawId);
+          final animeId = state.pathParameters['animeId'] ?? '';
           final epParam = int.tryParse(state.uri.queryParameters['ep'] ?? '');
           final episodeIdParam = state.uri.queryParameters['episodeId'];
           final args = state.extra is StreamPlayerArgs

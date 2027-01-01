@@ -136,9 +136,40 @@ class _ProfileImageCropEditorState extends State<ProfileImageCropEditor> {
       }
       return;
     }
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
     try {
-      codec = await ui.instantiateImageCodec(widget.sourceBytes);
+      buffer = await ui.ImmutableBuffer.fromUint8List(widget.sourceBytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final srcW = descriptor.width;
+      final srcH = descriptor.height;
+      if (srcW <= 0 ||
+          srcH <= 0 ||
+          srcW > 8192 ||
+          srcH > 8192 ||
+          srcW * srcH > 40000000) {
+        if (mounted) {
+          setState(
+            () => _loadError = 'Dimensi gambar terlalu besar. Pilih file lain.',
+          );
+        }
+        return;
+      }
+      const maxDecodeSide = 2048;
+      int? targetW;
+      int? targetH;
+      if (srcW > maxDecodeSide || srcH > maxDecodeSide) {
+        if (srcW >= srcH) {
+          targetW = maxDecodeSide;
+        } else {
+          targetH = maxDecodeSide;
+        }
+      }
+      codec = await descriptor.instantiateCodec(
+        targetWidth: targetW,
+        targetHeight: targetH,
+      );
       final frame = await codec.getNextFrame();
       if (!mounted) {
         frame.image.dispose();
@@ -151,6 +182,8 @@ class _ProfileImageCropEditorState extends State<ProfileImageCropEditor> {
       }
     } finally {
       codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
     }
   }
 

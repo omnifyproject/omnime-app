@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/streak/models/mission_models.dart';
 import '../models/anime_models.dart';
 import '../models/user_profile_models.dart';
 import 'supabase_client_helper.dart';
@@ -63,6 +66,23 @@ class SupabaseWatchStore {
   static const String _envUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
+  void clearMemoryCaches([String? uid]) {
+    if (uid == null || uid.trim().isEmpty) {
+      _savedCache.clear();
+      _progressCache.clear();
+      _historyCache.clear();
+      _statsCache.clear();
+      _completionMissions.clear();
+      return;
+    }
+    final cleanId = uid.trim();
+    _savedCache.remove(cleanId);
+    _progressCache.remove(cleanId);
+    _historyCache.remove(cleanId);
+    _statsCache.remove(cleanId);
+    _completionMissions.remove(cleanId);
+  }
+
   static const int maxSavedAnimeItems = 100;
   static const int maxContinueWatchingItems = 10;
   static const int maxWatchHistoryItems = 60;
@@ -89,6 +109,18 @@ class SupabaseWatchStore {
       <String, List<WatchHistoryEntry>>{};
   final Map<String, StreamController<List<WatchHistoryEntry>>>
   _historyControllers = <String, StreamController<List<WatchHistoryEntry>>>{};
+  final Map<String, List<CompletedMissionNotice>> _completionMissions =
+      <String, List<CompletedMissionNotice>>{};
+  final Map<String, UserProfileStats> _statsCache =
+      <String, UserProfileStats>{};
+  final Map<String, StreamController<UserProfileStats?>> _statsControllers =
+      <String, StreamController<UserProfileStats?>>{};
+
+  static String _statsCacheKeyFor(String uid) =>
+      'omnime_profile_stats_v1_${base64Url.encode(utf8.encode(uid))}';
+
+  List<CompletedMissionNotice> takeCompletionMissions(String uid) =>
+      _completionMissions.remove(uid) ?? const <CompletedMissionNotice>[];
 
   bool get isConfigured => _baseUrl.isNotEmpty && _anonKey.isNotEmpty;
 
@@ -187,7 +219,8 @@ class SupabaseWatchStore {
       status = res?.statusCode;
       if (_isOk(res) && res!.data is List) {
         return (res.data as List<dynamic>)
-            .cast<Map<String, dynamic>>()
+            .whereType<Map<dynamic, dynamic>>()
+            .map(asStringMap)
             .map(decode)
             .where(hasId)
             .toList(growable: false);
@@ -419,8 +452,8 @@ class SupabaseWatchStore {
     }
     final state = response.data as Map;
     return (
-      revision: state['revision'] as int,
-      generation: state['history_generation'] as int,
+      revision: (state['revision'] as num?)?.toInt() ?? 0,
+      generation: (state['history_generation'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -448,6 +481,7 @@ class SupabaseWatchStore {
           'playback_id': ?playbackId,
           'previous_playback_id': ?previousPlaybackId,
         },
+        'p_slim': true,
       },
     );
     if (!_isOk(res)) {
@@ -457,9 +491,30 @@ class SupabaseWatchStore {
       await refreshContinueWatching(uid);
       return null;
     }
-    final saved = WatchProgressEntry.fromSupabaseJson(
-      Map<String, dynamic>.from(res.data as Map),
-    );
+    final payload = Map<String, dynamic>.from(res.data as Map);
+    final duration = entry.durationSeconds.clamp(1, 86400);
+    final episode = entry.episodeNumber.clamp(0, 100000);
+    final saved = payload.containsKey('title')
+        ? WatchProgressEntry.fromSupabaseJson(payload)
+        : WatchProgressEntry(
+            animeId: docId,
+            title: _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+            posterUrl: sanitizeHttpsUrl(entry.posterUrl),
+            bannerUrl: sanitizeHttpsUrl(entry.bannerUrl),
+            episodeNumber: episode,
+            episodeLabel: _clampRequiredText(
+              entry.episodeLabel,
+              100,
+              episode > 0 ? 'EP $episode' : 'Movie',
+            ),
+            positionSeconds: entry.positionSeconds.clamp(0, duration),
+            durationSeconds: duration,
+            updatedAt:
+                DateTime.tryParse(payload['updated_at']?.toString() ?? '')
+                    ?.toLocal() ??
+                entry.updatedAt,
+            revision: (payload['revision'] as num?)?.toInt(),
+          );
     if (_progressGeneration[uid] != observed) {
       unawaited(
         refreshContinueWatching(uid).then<void>((_) {}, onError: (Object _) {}),
@@ -612,6 +667,26 @@ class SupabaseWatchStore {
       _emitHistory(uid, [entry, ...existing.where((row) => row.id != entryId)]);
     }
     final retired = (result['retired_revision'] as num?)?.toInt();
+    final rawStreak = result['streak'];
+    final rawMissions = rawStreak is Map ? rawStreak['completed_missions'] : null;
+    if (rawMissions is List && rawMissions.isNotEmpty) {
+      final bucket = _completionMissions.putIfAbsent(
+        uid,
+        () => <CompletedMissionNotice>[],
+      );
+      for (final item in rawMissions) {
+        if (item is Map) {
+          bucket.add(
+            CompletedMissionNotice.fromJson(
+              item.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          );
+        }
+      }
+      if (bucket.length > 30) {
+        bucket.removeRange(0, bucket.length - 30);
+      }
+    }
     if (retired != null) {
       final progress = _progressCache[uid] ?? const <WatchProgressEntry>[];
       _emitProgress(
@@ -631,11 +706,166 @@ class SupabaseWatchStore {
     _emitHistory(uid, const <WatchHistoryEntry>[]);
   }
 
-  Future<WatchMigrationState> readMigration(String uid) async {
+  // ---------------------------------------------------------------------------
+  // Profile Aggregate Stats (`public.user_stats` RPCs)
+  // ---------------------------------------------------------------------------
+
+  StreamController<UserProfileStats?> _statsControllerFor(String uid) =>
+      _statsControllers.putIfAbsent(
+        uid,
+        () => StreamController<UserProfileStats?>.broadcast(),
+      );
+
+  Future<UserProfileStats?> readCachedProfileStats(String uid) async {
+    final cleanId = uid.trim();
+    if (cleanId.isEmpty) return null;
+    final cached = _statsCache[cleanId];
+    if (cached != null) return cached;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_statsCacheKeyFor(cleanId));
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final parsed = UserProfileStats.fromSupabaseJson(
+        asStringMap(decoded),
+      );
+      if (parsed.uid != cleanId) return null;
+      _statsCache[cleanId] = parsed;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeCachedProfileStats(UserProfileStats stats) async {
+    final cleanId = stats.uid.trim();
+    if (cleanId.isEmpty) return;
+    _statsCache[cleanId] = stats;
+    final ctrl = _statsControllers[cleanId];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(stats);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _statsCacheKeyFor(cleanId),
+        jsonEncode(stats.toCacheJson()),
+      );
+    } catch (_) {}
+  }
+
+  Future<UserProfileStats?> fetchProfileStats(String uid) async {
+    final cleanId = uid.trim();
+    if (cleanId.isEmpty || !isConfigured) return null;
+    final res = await _request(
+      'POST',
+      'rpc/get_my_profile_stats',
+      data: {'p_uid': cleanId},
+    );
+    if (!_isOk(res) || res!.data is! Map) {
+      throw StateError('Supabase profile stats read failed (${res?.statusCode})');
+    }
+    final parsed = UserProfileStats.fromSupabaseJson(
+      asStringMap(res.data as Map),
+    );
+    await _writeCachedProfileStats(parsed);
+    return parsed;
+  }
+
+  Stream<UserProfileStats?> watchProfileStats(String uid) =>
+      Stream<UserProfileStats?>.multi((sink) {
+        final mem = _statsCache[uid];
+        if (mem != null) sink.add(mem);
+        final sub = _statsControllerFor(uid).stream.listen(
+          sink.add,
+          onError: sink.addError,
+        );
+        sink.onCancel = sub.cancel;
+        unawaited(() async {
+          if (mem == null) {
+            final disk = await readCachedProfileStats(uid);
+            if (disk != null && _statsCache[uid]?.uid == uid) {
+              sink.add(disk);
+            }
+          }
+          try {
+            await fetchProfileStats(uid);
+          } catch (_) {}
+        }());
+      });
+
+  Future<void> recordWatchedGenres(
+    String uid,
+    Iterable<String> genres,
+  ) async {
+    final cleanId = uid.trim();
+    if (cleanId.isEmpty || !isConfigured) return;
+    final cleanGenres = genres
+        .map((g) => g.trim())
+        .where((g) => g.isNotEmpty && g.length <= 64)
+        .toSet()
+        .take(10)
+        .toList(growable: false);
+    if (cleanGenres.isEmpty) return;
+    final res = await _request(
+      'POST',
+      'rpc/record_watched_genres',
+      data: {'p_uid': cleanId, 'p_genres': cleanGenres},
+    );
+    if (!_isOk(res) || res!.data is! Map) {
+      throw StateError(
+        'record_watched_genres failed (${res?.statusCode})',
+      );
+    }
+    final data = asStringMap(res.data as Map);
+    final rawCounts = data['genre_counts'];
+    final counts = <String, int>{};
+    if (rawCounts is Map) {
+      rawCounts.forEach((k, v) {
+        final key = k.toString().trim();
+        final val = v is num ? v.toInt() : 0;
+        if (key.isNotEmpty && val > 0) counts[key] = val;
+      });
+    }
+    final fav = (data['favorite_genre'] as String?)?.trim();
+    final current = _statsCache[cleanId];
+    if (current == null) return;
+    final hasFav = fav != null && fav.isNotEmpty;
+    await _writeCachedProfileStats(
+      current.copyWith(
+        genreCounts: counts,
+        favoriteGenre: hasFav ? fav : null,
+        clearFavoriteGenre: !hasFav,
+        updatedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<WatchMigrationState?> readMigration(String uid) async {
     final res = await _request(
       'POST',
       'rpc/watch_migration_state',
       data: {'p_uid': uid},
+    );
+    if (!_isOk(res)) {
+      throw StateError('Watch migration is not available (${res?.statusCode})');
+    }
+    if (res!.data == null) return null;
+    if (res.data is! Map) {
+      throw StateError('Watch migration returned invalid payload');
+    }
+    return WatchMigrationState(Map<String, dynamic>.from(res.data as Map));
+  }
+
+  Future<WatchMigrationState> claimMigration(
+    String uid, {
+    required bool wantsImport,
+  }) async {
+    final res = await _request(
+      'POST',
+      'rpc/claim_watch_migration',
+      data: {'p_uid': uid, 'p_wants_import': wantsImport},
     );
     return _migrationResponse(res);
   }

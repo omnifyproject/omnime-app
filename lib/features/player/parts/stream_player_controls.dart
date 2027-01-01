@@ -34,7 +34,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
           unawaited(vc.pause());
         }
         _mutate(() => _isPlaying = false);
-        _persistProgressToFirestore(force: true);
+        _persistWatchProgress(force: true);
         _syncNativePipState(_resolvedDetail(), force: true);
         if (DeviceControlsService.inSystemPipMode.value) {
           unawaited(DeviceControlsService.exitSystemPip());
@@ -305,7 +305,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     if (vc != null) {
       if (vc.value.isPlaying) {
         unawaited(vc.pause());
-        _persistProgressToFirestore(force: true);
+        _persistWatchProgress(force: true);
       } else {
         if (vc.value.isCompleted ||
             (vc.value.duration > Duration.zero &&
@@ -314,6 +314,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
           _session.completionEnqueue = null;
           _session.watchPlayback = null;
           _lastSyncedSecond = -999;
+          _lastLocalBackupSecond = -999;
           _autoNextDismissed = false;
         }
         unawaited(vc.play());
@@ -321,7 +322,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     } else {
       _mutate(() => _isPlaying = !_isPlaying);
       if (!_isPlaying) {
-        _persistProgressToFirestore(force: true);
+        _persistWatchProgress(force: true);
       }
     }
     _scheduleControlsAutoHide();
@@ -341,6 +342,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
         ? _duration.inSeconds - 2
         : _duration.inSeconds;
     final clamped = Duration(seconds: target.inSeconds.clamp(0, maxSeekSec));
+    _userSeeked = true;
     final vc = _videoController;
     if (vc != null) {
       unawaited(vc.seekTo(clamped));
@@ -351,6 +353,11 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
         _autoNextTimer?.cancel();
         _autoNextTimer = null;
       }
+    });
+    _saveLocalBackupIfNeeded(force: true);
+    _seekPersistTimer?.cancel();
+    _seekPersistTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) _persistWatchProgress(force: true);
     });
     _scheduleControlsAutoHide();
   }
@@ -650,7 +657,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
       _autoNextDismissed = true;
       _controlsVisible = true;
     });
-    _persistProgressToFirestore(force: true);
+    _persistWatchProgress(force: true);
     _syncNativePipState(_resolvedDetail(), force: true);
     if (mounted) {
       showOmnimeToast(
@@ -745,12 +752,71 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
       localFilePath: widget.args.localFilePath,
     );
 
+    _persistWatchProgress(force: true);
     _restorePortraitOrientation();
+    final pipNotifier = ref.read(floatingPipProvider.notifier);
+    final pipUid =
+        ref.read(authStateProvider).value?.uid ??
+        ref.read(authServiceProvider).currentUser?.uid ??
+        _cachedUid;
+    final pipRepo = ref.read(userProfileRepositoryProvider);
+    final pipDetail = detail;
+    final pipEpisode = _currentEpisodeNumber;
+    final pipPlayback = _bindWatchPlayback(pipRepo, pipUid ?? '', pipDetail.id);
+    var lastPipLocalSec = _position.inSeconds;
+    var lastPipCloudSec = _position.inSeconds;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref
-          .read(floatingPipProvider.notifier)
-          .enterPip(session, controller: handoffController);
-      if (!mounted) return;
+      if (!mounted) {
+        if (handoffController != null) {
+          unawaited(handoffController.dispose());
+        }
+        return;
+      }
+      pipNotifier.enterPip(
+        session,
+        controller: handoffController,
+        onPersistProgress: (pipUid == null || pipUid.isEmpty)
+            ? null
+            : (posSec, durSec, {bool force = false}) {
+                final safeDur = durSec > 0 ? durSec : 1440;
+                if (posSec >= 5 &&
+                    (force || (posSec - lastPipLocalSec).abs() >= 15)) {
+                  lastPipLocalSec = posSec;
+                  unawaited(
+                    LocalWatchBackup.save(
+                      uid: pipUid,
+                      animeId: pipDetail.id,
+                      episode: pipEpisode,
+                      positionSeconds: posSec,
+                      durationSeconds: safeDur,
+                    ),
+                  );
+                }
+                if (posSec >= 5 &&
+                    (force || (posSec - lastPipCloudSec).abs() >= 120)) {
+                  lastPipCloudSec = posSec;
+                  unawaited(
+                    pipRepo
+                        .saveWatchProgress(
+                          uid: pipUid,
+                          entry: WatchProgressEntry(
+                            animeId: pipDetail.id,
+                            title: pipDetail.title,
+                            posterUrl: pipDetail.posterUrl,
+                            bannerUrl: pipDetail.bannerUrl,
+                            episodeNumber: pipEpisode,
+                            episodeLabel: 'EP $pipEpisode',
+                            positionSeconds: posSec,
+                            durationSeconds: safeDur,
+                            updatedAt: DateTime.now(),
+                          ),
+                          playback: pipPlayback,
+                        )
+                        .catchError((Object _) {}),
+                  );
+                }
+              },
+      );
       final router = GoRouter.maybeOf(context);
       if (router != null && router.canPop()) {
         router.pop();
@@ -778,15 +844,76 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     );
   }
 
-  void _persistProgressToFirestore({
+  Future<void> _restoreNewerLocalBackup() async {
+    final uid =
+        ref.read(authStateProvider).value?.uid ??
+        ref.read(authServiceProvider).currentUser?.uid ??
+        _cachedUid;
+    if (uid == null || uid.isEmpty) return;
+    final backupId = _resolvedDetail().id.trim();
+    final backup = await LocalWatchBackup.read(
+      uid,
+      backupId.isNotEmpty ? backupId : widget.args.animeId,
+    );
+    if (!mounted || backup == null || _userSeeked) return;
+    if (backup.episode != _currentEpisodeNumber) return;
+    if (backup.durationSeconds > 60 &&
+        backup.positionSeconds / backup.durationSeconds >= 0.85) {
+      return;
+    }
+    if (backup.positionSeconds <= _position.inSeconds + 3) return;
+    final target = Duration(seconds: backup.positionSeconds);
+    final vc = _videoController;
+    if (vc != null && vc.value.isInitialized) {
+      unawaited(vc.seekTo(target));
+    }
+    _mutate(() => _position = target);
+  }
+
+  void _saveLocalBackupIfNeeded({
+    bool force = false,
+    bool fromDispose = false,
+  }) {
+    final sec = _position.inSeconds;
+    final totalSec = _duration.inSeconds > 0 ? _duration.inSeconds : 1440;
+    if (sec < 5) return;
+    if (totalSec > 60 && sec / totalSec >= 0.85) return;
+    if (!force && (sec - _lastLocalBackupSecond).abs() < 15) return;
+    final uid = (mounted && !fromDispose)
+        ? (ref.read(authStateProvider).value?.uid ??
+              ref.read(authServiceProvider).currentUser?.uid ??
+              _cachedUid)
+        : _cachedUid;
+    final animeId = (mounted && !fromDispose)
+        ? _resolvedDetail().id
+        : _cachedDetail?.id;
+    if (uid == null || uid.isEmpty || animeId == null || animeId.isEmpty) {
+      return;
+    }
+    _lastLocalBackupSecond = sec;
+    unawaited(
+      LocalWatchBackup.save(
+        uid: uid,
+        animeId: animeId,
+        episode: _currentEpisodeNumber,
+        positionSeconds: sec,
+        durationSeconds: totalSec,
+      ),
+    );
+  }
+
+  void _persistWatchProgress({
     bool force = false,
     bool fromDispose = false,
   }) {
     final sec = _position.inSeconds;
     final totalSec = _duration.inSeconds > 0 ? _duration.inSeconds : 1440;
     final atCompletion = totalSec > 60 && sec / totalSec >= 0.85;
+    if (!atCompletion) {
+      _saveLocalBackupIfNeeded(force: force, fromDispose: fromDispose);
+    }
     if (!force &&
-        (sec - _lastSyncedSecond).abs() < 60 &&
+        (sec - _lastSyncedSecond).abs() < 120 &&
         (!atCompletion || _session.completionQueuedBy != null)) {
       return;
     }
@@ -822,10 +949,17 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
           uid: uid,
         ),
       );
-      unawaited(repo.recordWatchedGenres(uid: uid, genres: detail.genres));
+      unawaited(
+        repo
+            .recordWatchedGenres(uid: uid, genres: detail.genres)
+            .catchError((_) {
+              WatchStatsService.unmarkAnimeGenreSynced(detail!.id, uid: uid!);
+            }),
+      );
     }
 
     final hadCheckpoint = _lastSyncedSecond >= 5;
+    final prevSyncedSecond = _lastSyncedSecond;
     _lastSyncedSecond = sec;
 
     final pendingSeconds = _pendingWatchedSeconds;
@@ -844,37 +978,20 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
         _session.streakTracker.pendingMinutes > 0 &&
         streakNotifier != null) {
       final notifier = streakNotifier;
+      final missionsNotifier = ref.read(myMissionsProvider.notifier);
       unawaited(
         _session.streakTracker.flush(
           repo: streakRepo,
           uid: account,
-          onUpdate: (updated) {
-            if (!mounted) return;
-            notifier.applyServerState(updated);
-            if (updated.justLitToday &&
-                notifier.claimLitToast(updated.todayWib)) {
-              showOmnimeToast(
-                context,
-                message: 'Api hari ini menyala',
-                subtitle:
-                    '+${updated.xpGained} XP · ${updated.currentStreak} hari',
-                icon: LucideIcons.flame,
-              );
-            }
-          },
+          onUpdate: (updated) => handleStreakTickUpdate(
+            context,
+            streakNotifier: notifier,
+            missionsNotifier: missionsNotifier,
+            updated: updated,
+          ),
         ),
       );
     }
-    unawaited(
-      WatchStatsService.completedMinutes.flush(
-        account,
-        queued ? earnedMinutes : 0,
-        (minutes) => repository.addWatchMinutes(
-          uid: account,
-          deltaWatchedMinutes: minutes,
-        ),
-      ),
-    );
     if (queued) {
       unawaited(repo.flushPendingCompletions(uid));
       return;
@@ -896,16 +1013,18 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
         durationSeconds: totalSec,
         updatedAt: DateTime.now(),
       );
+      final needsCompletionCheckpoint =
+          !hadCheckpoint || prevSyncedSecond < (totalSec * 0.75).floor();
       unawaited(
-        (hadCheckpoint
-                ? Future<void>.value()
-                : repository
+        (needsCompletionCheckpoint
+                ? repository
                       .saveWatchProgress(
                         uid: account,
                         entry: checkpointEntry,
                         playback: playback,
                       )
-                      .catchError((Object _) {}))
+                      .catchError((Object _) {})
+                : Future<void>.value())
             .then(
               (_) => repository.recordCompletedEpisode(
                 uid: account,
@@ -924,18 +1043,40 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
                 if (session.completionEnqueue == attempt) {
                   session.completionQueuedBy = uid;
                 }
-                if (streakNotifier != null) {
+                unawaited(
+                  LocalWatchBackup.clear(
+                    account,
+                    activeDetail.id,
+                    expectedEpisode: _currentEpisodeNumber,
+                  ),
+                );
+                if (streakNotifier != null && mounted) {
                   final notifier = streakNotifier;
+                  final missionsNotifier = ref.read(
+                    myMissionsProvider.notifier,
+                  );
                   unawaited(
                     repository
                         .flushPendingCompletions(account)
                         .catchError((Object _) {})
-                        .then((_) => notifier.refresh())
-                        .then((updated) {
-                          if (updated != null &&
+                        .then((_) async {
+                          final claimed = repository.takeCompletionMissions(
+                            account,
+                          );
+                          final refreshed = await missionsNotifier.refresh();
+                          if (!mounted) return;
+                          final updated = ref
+                              .read(myStreakProvider)
+                              .valueOrNull;
+                          final freshMissions = missionsNotifier.claimNotices([
+                            ...claimed,
+                            if (refreshed != null) ...refreshed.completedNow,
+                          ]);
+                          if (freshMissions.isNotEmpty) {
+                            notifyCompletedMissions(context, freshMissions);
+                          } else if (updated != null &&
                               updated.isLitToday &&
-                              notifier.claimLitToast(updated.todayWib) &&
-                              mounted) {
+                              notifier.claimLitToast(updated.todayWib)) {
                             showOmnimeToast(
                               context,
                               message: 'Api hari ini menyala',
@@ -980,7 +1121,6 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
               durationSeconds: totalSec,
               updatedAt: DateTime.now(),
             ),
-            deltaWatchedMinutes: earnedMinutes,
             playback: playback,
           )
           .catchError((Object _) {
@@ -1018,6 +1158,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
           tone: saved ? OmnimeToastTone.success : OmnimeToastTone.info,
           icon: saved ? LucideIcons.bookmark_check : LucideIcons.bookmark,
         );
+        if (saved) unawaited(refreshAndNotifyMissions(context, ref));
       }
     } catch (_) {}
   }

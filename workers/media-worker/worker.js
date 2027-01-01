@@ -3,6 +3,7 @@ const JWKS_URL =
 const UPLOAD_COOLDOWN_MS = 10_000; // 10s per-user cooldown per asset kind
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const ALLOWED_WEBP_CHUNKS = new Set(['VP8 ', 'VP8L', 'VP8X']);
+const MAX_WEBP_DIMENSION = 2048;
 
 const ASSET_CONFIGS = {
   '/banner': { prefix: 'banners', maxBytes: 512_000 }, // 500 KB
@@ -163,13 +164,84 @@ function isStaticWebP(bytes) {
   if (asc(0, 4) !== 'RIFF' || asc(8, 4) !== 'WEBP') return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(4, true) + 8 !== bytes.byteLength) return false;
-  const chunkTag = asc(12, 4);
-  if (!ALLOWED_WEBP_CHUNKS.has(chunkTag)) return false;
-  if (chunkTag === 'VP8X') {
-    if (bytes.byteLength < 30) return false;
-    if ((bytes[20] & 0x02) !== 0) return false;
+
+  const firstTag = asc(12, 4);
+  if (!ALLOWED_WEBP_CHUNKS.has(firstTag)) return false;
+
+  let offset = 12;
+  let hasImageChunk = false;
+  let canvasW = 0;
+  let canvasH = 0;
+  while (offset < bytes.byteLength) {
+    if (offset + 8 > bytes.byteLength) return false;
+    const tag = asc(offset, 4);
+    const size = view.getUint32(offset + 4, true);
+    const dataStart = offset + 8;
+    const padded = size + (size & 1);
+    if (dataStart + padded > bytes.byteLength) return false;
+    if (tag === 'ANIM' || tag === 'ANMF') return false;
+
+    if (tag === 'VP8X') {
+      if (offset !== 12 || size !== 10) return false;
+      if ((bytes[dataStart] & 0x02) !== 0) return false;
+      canvasW =
+        1 +
+        (bytes[dataStart + 4] |
+          (bytes[dataStart + 5] << 8) |
+          (bytes[dataStart + 6] << 16));
+      canvasH =
+        1 +
+        (bytes[dataStart + 7] |
+          (bytes[dataStart + 8] << 8) |
+          (bytes[dataStart + 9] << 16));
+      if (
+        canvasW < 1 ||
+        canvasH < 1 ||
+        canvasW > MAX_WEBP_DIMENSION ||
+        canvasH > MAX_WEBP_DIMENSION
+      ) {
+        return false;
+      }
+    } else if (tag === 'VP8 ') {
+      if (size < 10) return false;
+      if (
+        bytes[dataStart + 3] !== 0x9d ||
+        bytes[dataStart + 4] !== 0x01 ||
+        bytes[dataStart + 5] !== 0x2a
+      ) {
+        return false;
+      }
+      const w = (bytes[dataStart + 6] | (bytes[dataStart + 7] << 8)) & 0x3fff;
+      const h = (bytes[dataStart + 8] | (bytes[dataStart + 9] << 8)) & 0x3fff;
+      if (
+        w < 1 ||
+        h < 1 ||
+        w > MAX_WEBP_DIMENSION ||
+        h > MAX_WEBP_DIMENSION
+      ) {
+        return false;
+      }
+      hasImageChunk = true;
+    } else if (tag === 'VP8L') {
+      if (size < 5 || bytes[dataStart] !== 0x2f) return false;
+      const bits = view.getUint32(dataStart + 1, true);
+      const w = (bits & 0x3fff) + 1;
+      const h = ((bits >>> 14) & 0x3fff) + 1;
+      if (
+        w < 1 ||
+        h < 1 ||
+        w > MAX_WEBP_DIMENSION ||
+        h > MAX_WEBP_DIMENSION
+      ) {
+        return false;
+      }
+      hasImageChunk = true;
+    }
+
+    offset = dataStart + padded;
   }
-  return true;
+
+  return hasImageChunk;
 }
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
@@ -222,6 +294,20 @@ export default {
     }
 
     const key = `${assetConfig.prefix}/${uid}.webp`;
+    if (!env.UPLOAD_RATE_LIMITER && env.ALLOW_UNBOUND_RATE_LIMIT !== 'true') {
+      return jsonResponse({ ok: false, error: 'rate_limiter_unavailable' }, 503);
+    }
+    if (env.UPLOAD_RATE_LIMITER) {
+      const { success } = await env.UPLOAD_RATE_LIMITER.limit({ key });
+      if (!success) {
+        return jsonResponse(
+          { ok: false, error: 'rate_limited', retry_after: 10 },
+          429,
+          { 'Retry-After': '10' },
+        );
+      }
+    }
+
     if (request.method === 'DELETE') {
       await env.MEDIA_BUCKET.delete(key);
       return jsonResponse({ ok: true });
@@ -273,7 +359,7 @@ export default {
       },
     });
 
-    const version = Math.floor(nowMs / 1000);
+    const version = nowMs;
     return jsonResponse({
       ok: true,
       key,

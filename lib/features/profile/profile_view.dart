@@ -42,7 +42,7 @@ enum _ProfileFilter { all, saved, history }
 
 enum _SavedSortMode { newest, titleAsc, ratingDesc }
 
-/// User profile screen backed by Firebase Auth and Cloud Firestore streams.
+/// User profile screen backed by Firebase Auth and Supabase streams.
 class ProfileView extends ConsumerStatefulWidget {
   const ProfileView({
     super.key,
@@ -136,18 +136,17 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
 
   Future<void> _refreshProfile() async {
     final user = ref.read(profileUserProvider);
+    if (user != null) {
+      ref.read(streakRepositoryProvider).invalidateLeaderboardCache(user.uid);
+    }
     try {
       await Future.wait<void>([
         if (user != null) ...[
           user.reload().timeout(const Duration(seconds: 2)).catchError((_) {}),
-          ref
-              .read(userProfileRepositoryProvider)
-              .ensureUserDocument(user)
-              .timeout(const Duration(seconds: 2))
-              .catchError((_) {}),
           ref.read(userProfileRepositoryProvider).refreshWatchData(user.uid),
           ref.refresh(myPublicProfileProvider.future).catchError((_) => null),
           ref.read(myStreakProvider.notifier).refresh(),
+          ref.read(myMissionsProvider.notifier).refresh(),
           ref
               .refresh(leaderboardProvider(LeaderboardMetric.streak).future)
               .then<void>((_) {}, onError: (Object _) {}),
@@ -503,14 +502,31 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
         myPublicProfile == null &&
         myPublicProfileAsync.isLoading;
     final streak = ref.watch(activeStreakProvider);
-    final streakBoardSnap = ref
+    final missions = ref.watch(activeMissionsProvider);
+    final rawStreakSnap = ref
         .watch(leaderboardProvider(LeaderboardMetric.streak))
         .unwrapPrevious()
         .valueOrNull;
-    final levelBoardSnap = ref
+    final rawLevelSnap = ref
         .watch(leaderboardProvider(LeaderboardMetric.level))
         .unwrapPrevious()
         .valueOrNull;
+    final streakBoardSnap =
+        rawStreakSnap != null &&
+            (user == null
+                ? rawStreakSnap.isMockData
+                : (!rawStreakSnap.isMockData &&
+                      rawStreakSnap.viewerUid == user.uid))
+        ? rawStreakSnap
+        : null;
+    final levelBoardSnap =
+        rawLevelSnap != null &&
+            (user == null
+                ? rawLevelSnap.isMockData
+                : (!rawLevelSnap.isMockData &&
+                      rawLevelSnap.viewerUid == user.uid))
+        ? rawLevelSnap
+        : null;
     final myStreakRank = streakBoardSnap?.myRank ?? 0;
     final levelRank = levelBoardSnap?.myRank ?? 0;
     final appVersion = ref
@@ -798,6 +814,8 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                           streak: streak,
                           rank: myStreakRank,
                           levelRank: levelRank,
+                          dailyMissionsDone: missions.dailyDone,
+                          dailyMissionsTotal: missions.dailyTotal,
                           onTap: _openStreakDetail,
                         ),
                         const Divider(

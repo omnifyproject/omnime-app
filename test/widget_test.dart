@@ -2768,7 +2768,7 @@ void main() {
       currentEpisode: 200000,
       savedAt: DateTime.now(),
     );
-    final mapped = entry.toFirestore();
+    final mapped = entry.toSanitizedMap();
     expect((mapped['title'] as String).length, 300);
     expect((mapped['type'] as String).length, 50);
     expect((mapped['status'] as String).length, 50);
@@ -2778,7 +2778,7 @@ void main() {
     expect(genres.first.length, 64);
     expect(genres.every((g) => g.isNotEmpty && g.length <= 64), isTrue);
     expect(mapped['views'], 0);
-    expect(mapped['currentEpisode'], 100000);
+    expect(mapped['current_episode'], 100000);
 
     final seedUpcoming = HomeFeedData.seedFallback().upcoming;
     expect(

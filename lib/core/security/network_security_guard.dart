@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -142,25 +140,9 @@ abstract final class NetworkSecurityService {
   static bool _handlerAttached = false;
   static DateTime? _lastCheckedAt;
   static NetworkSecurityStatus? _testOverride;
-  static bool? _firestoreNetworkDisabled;
 
   static bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-
-  /// Cuts off Firebase Firestore's native gRPC/Cronet transport whenever VPN
-  /// or Proxy is active so background Firestore sync cannot bypass Dart guards.
-  static Future<void> syncFirestoreNetworkState(bool blocked) async {
-    if (Firebase.apps.isEmpty) return;
-    if (_firestoreNetworkDisabled == blocked) return;
-    _firestoreNetworkDisabled = blocked;
-    try {
-      if (blocked) {
-        await FirebaseFirestore.instance.disableNetwork();
-      } else {
-        await FirebaseFirestore.instance.enableNetwork();
-      }
-    } catch (_) {}
-  }
 
   @visibleForTesting
   static void setTestOverride(NetworkSecurityStatus? status) {
@@ -170,19 +152,20 @@ abstract final class NetworkSecurityService {
 
   static void ensureInitialized() {
     if (_handlerAttached || !isAndroid) return;
-    _handlerAttached = true;
-    _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onSecurityStatusChanged' && call.arguments is Map) {
-        final parsed = NetworkSecurityStatus.fromMap(
-          call.arguments as Map<Object?, Object?>,
-        );
-        _lastCheckedAt = DateTime.now();
-        unawaited(syncFirestoreNetworkState(parsed.isBlocked));
-        if (liveStatus.value != parsed) {
-          liveStatus.value = parsed;
+    try {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onSecurityStatusChanged' && call.arguments is Map) {
+          final parsed = NetworkSecurityStatus.fromMap(
+            call.arguments as Map<Object?, Object?>,
+          );
+          _lastCheckedAt = DateTime.now();
+          if (liveStatus.value != parsed) {
+            liveStatus.value = parsed;
+          }
         }
-      }
-    });
+      });
+      _handlerAttached = true;
+    } catch (_) {}
   }
 
   /// Inspects active VPN / Proxy signals via native Android `NetworkSecurityGuard`.
@@ -205,7 +188,6 @@ abstract final class NetworkSecurityService {
           ? NetworkSecurityStatus.fromMap(raw)
           : NetworkSecurityStatus.safe;
       _lastCheckedAt = DateTime.now();
-      unawaited(syncFirestoreNetworkState(parsed.isBlocked));
       liveStatus.value = parsed;
       return parsed;
     } on MissingPluginException {

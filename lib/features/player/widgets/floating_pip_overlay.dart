@@ -123,6 +123,7 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
       final nobarArgs = rawNobar.copyWith(
         episodeNumber: handoff.session.episodeNumber,
         adoptedPlayback: handoff.nobar,
+        adoptedTracker: handoff.nobarTracker,
       );
       final targetPath =
           '/nobar/room/${Uri.encodeComponent(nobarArgs.roomCode)}';
@@ -173,12 +174,24 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<StreakState?>>(myStreakProvider, (_, next) {
       final updated = next.valueOrNull;
-      if (updated == null || !updated.justLitToday || !mounted) return;
-      if (ref.read(myStreakProvider.notifier).claimLitToast(updated.todayWib)) {
+      if (updated == null || !mounted) return;
+      final streakNotifier = ref.read(myStreakProvider.notifier);
+      final missionsNotifier = ref.read(myMissionsProvider.notifier);
+      final freshMissions = missionsNotifier.claimNotices(
+        updated.completedMissions,
+      );
+      if (freshMissions.isNotEmpty) {
+        notifyCompletedMissions(context, freshMissions);
+        unawaited(missionsNotifier.refresh());
+      } else if (updated.justLitToday &&
+          streakNotifier.claimLitToast(updated.todayWib)) {
+        final subtitle = updated.xpGained > 0
+            ? '+${updated.xpGained} XP · ${updated.currentStreak} hari'
+            : 'Streak ${updated.currentStreak} hari';
         showOmnimeToast(
           context,
           message: 'Api hari ini menyala',
-          subtitle: '+${updated.xpGained} XP · ${updated.currentStreak} hari',
+          subtitle: subtitle,
           icon: LucideIcons.flame,
         );
       }

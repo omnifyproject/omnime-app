@@ -321,6 +321,8 @@ class _RealPublicProfileView extends ConsumerWidget {
             ? CachedNetworkImage(
                 imageUrl: effective.avatarUrl!,
                 fit: BoxFit.cover,
+                memCacheWidth: 282,
+                memCacheHeight: 282,
                 placeholder: (_, _) => avatarFallback,
                 errorWidget: (_, _, _) => avatarFallback,
               )

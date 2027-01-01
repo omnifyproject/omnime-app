@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -15,6 +17,7 @@ import '../../../core/widgets/omnime_toast.dart';
 import '../../detail/providers/anime_detail_provider.dart';
 import '../../profile/providers/profile_providers.dart';
 import '../../settings/providers/settings_providers.dart';
+import '../../streak/providers/streak_providers.dart';
 
 /// Opens the schedule preview bottom sheet with 16:9 banner art, airing slot
 /// details, SWR synopsis from `/anime/detail`, and Detail/Simpan actions.
@@ -660,6 +663,11 @@ class _SchedulePreviewSheet extends ConsumerWidget {
                                     ? OmnimeToastTone.success
                                     : OmnimeToastTone.info,
                               );
+                              if (saved) {
+                                unawaited(
+                                  refreshAndNotifyMissions(context, ref),
+                                );
+                              }
                             }
                           } catch (_) {
                             if (context.mounted) {
@@ -667,7 +675,7 @@ class _SchedulePreviewSheet extends ConsumerWidget {
                                 context,
                                 message: 'Gagal menyimpan anime',
                                 subtitle:
-                                    'Pastikan Cloud Firestore & rules sudah aktif di Firebase.',
+                                    'Periksa koneksi internet lalu coba lagi.',
                                 icon: LucideIcons.circle_alert,
                                 tone: OmnimeToastTone.error,
                               );

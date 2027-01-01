@@ -1,13 +1,19 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 import 'anime_models.dart';
 
-/// Aggregate profile metadata & watch counters stored at `users/{uid}`.
+DateTime? _parseOptionalDate(Object? raw) {
+  if (raw is DateTime) return raw.toLocal();
+  if (raw is String && raw.trim().isNotEmpty) {
+    return DateTime.tryParse(raw.trim())?.toLocal();
+  }
+  return null;
+}
+
+/// Aggregate profile metadata and watch counters stored in Supabase `public.user_stats`.
 class UserProfileStats {
   const UserProfileStats({
     required this.uid,
-    required this.displayName,
-    required this.email,
+    this.displayName = '',
+    this.email = '',
     this.photoUrl,
     this.totalWatchMinutes = 0,
     this.watchedCount = 0,
@@ -39,11 +45,8 @@ class UserProfileStats {
 
   String get formattedTotalWatch => formatWatchMinutes(totalWatchMinutes);
 
-  factory UserProfileStats.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    final data = doc.data() ?? const <String, dynamic>{};
-    final rawCounts = data['genreCounts'];
+  factory UserProfileStats.fromSupabaseJson(Map<String, dynamic> data) {
+    final rawCounts = data['genre_counts'];
     final parsedCounts = <String, int>{};
     if (rawCounts is Map) {
       rawCounts.forEach((key, value) {
@@ -54,26 +57,47 @@ class UserProfileStats {
         }
       });
     }
-    final rawFav = (data['favoriteGenre'] as String?)?.trim();
+    final rawFav = (data['favorite_genre'] as String?)?.trim();
     return UserProfileStats(
-      uid: (data['uid'] as String?)?.trim().isNotEmpty == true
-          ? (data['uid'] as String).trim()
-          : doc.id,
-      displayName: (data['displayName'] as String?)?.trim() ?? '',
-      email: (data['email'] as String?)?.trim() ?? '',
-      photoUrl: (data['photoUrl'] as String?)?.trim(),
-      totalWatchMinutes: (data['totalWatchMinutes'] as num?)?.toInt() ?? 0,
-      watchedCount: (data['watchedCount'] as num?)?.toInt() ?? 0,
+      uid: (data['uid'] as String?)?.trim() ?? '',
+      totalWatchMinutes: (data['total_watch_minutes'] as num?)?.toInt() ?? 0,
+      watchedCount: (data['watched_count'] as num?)?.toInt() ?? 0,
       favoriteGenre: (rawFav != null && rawFav.isNotEmpty) ? rawFav : null,
       genreCounts: parsedCounts,
-      updatedAt: data['updatedAt'] is Timestamp
-          ? (data['updatedAt'] as Timestamp).toDate()
-          : null,
+      updatedAt: _parseOptionalDate(data['updated_at']),
     );
   }
+
+  Map<String, dynamic> toCacheJson() => <String, dynamic>{
+    'uid': uid,
+    'total_watch_minutes': totalWatchMinutes,
+    'watched_count': watchedCount,
+    'favorite_genre': favoriteGenre,
+    'genre_counts': genreCounts,
+    'updated_at': updatedAt?.toUtc().toIso8601String(),
+  };
+
+  UserProfileStats copyWith({
+    Map<String, int>? genreCounts,
+    String? favoriteGenre,
+    bool clearFavoriteGenre = false,
+    DateTime? updatedAt,
+  }) => UserProfileStats(
+    uid: uid,
+    displayName: displayName,
+    email: email,
+    photoUrl: photoUrl,
+    totalWatchMinutes: totalWatchMinutes,
+    watchedCount: watchedCount,
+    favoriteGenre: clearFavoriteGenre
+        ? null
+        : (favoriteGenre ?? this.favoriteGenre),
+    genreCounts: genreCounts ?? this.genreCounts,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
 }
 
-/// Bookmarked anime document stored at `users/{uid}/saved/{animeId}`.
+/// Bookmarked anime entry stored in Supabase `public.saved_anime`.
 class SavedAnimeEntry {
   const SavedAnimeEntry({
     required this.id,
@@ -140,11 +164,8 @@ class SavedAnimeEntry {
     );
   }
 
-  factory SavedAnimeEntry.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) => SavedAnimeEntry.fromFirestoreData(doc.id, doc.data() ?? const {});
-
-  factory SavedAnimeEntry.fromFirestoreData(
+  /// Parses a legacy Firestore REST document map (one-time migration only).
+  factory SavedAnimeEntry.fromLegacyMap(
     String docId,
     Map<String, dynamic> data,
   ) {
@@ -168,9 +189,9 @@ class SavedAnimeEntry {
       genres: genres,
       views: (data['views'] as num?)?.toInt() ?? 0,
       currentEpisode: (data['currentEpisode'] as num?)?.toInt(),
-      savedAt: data['savedAt'] is Timestamp
-          ? (data['savedAt'] as Timestamp).toDate()
-          : DateTime.fromMillisecondsSinceEpoch(0),
+      savedAt:
+          _parseOptionalDate(data['savedAt']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 
@@ -183,7 +204,6 @@ class SavedAnimeEntry {
         if (s.isNotEmpty) genres.add(s);
       }
     }
-    final rawSavedAt = row['saved_at']?.toString();
     return SavedAnimeEntry(
       id: (row['anime_id'] as String?)?.trim() ?? '',
       title: (row['title'] as String?)?.trim() ?? 'Tanpa Judul',
@@ -194,10 +214,9 @@ class SavedAnimeEntry {
       genres: genres,
       views: (row['views'] as num?)?.toInt() ?? 0,
       currentEpisode: (row['current_episode'] as num?)?.toInt(),
-      savedAt: rawSavedAt != null
-          ? (DateTime.tryParse(rawSavedAt)?.toLocal() ??
-                DateTime.fromMillisecondsSinceEpoch(0))
-          : DateTime.fromMillisecondsSinceEpoch(0),
+      savedAt:
+          _parseOptionalDate(row['saved_at']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 
@@ -226,23 +245,23 @@ class SavedAnimeEntry {
     return result;
   }
 
-  Map<String, dynamic> toFirestore() {
+  Map<String, dynamic> toSanitizedMap() {
     return <String, dynamic>{
-      'id': _clampRequired(id, 200, 'item'),
+      'anime_id': _clampRequired(id, 200, 'item'),
       'title': _clampRequired(title, 300, 'Tanpa Judul'),
-      'posterUrl': posterUrl,
+      'poster_url': posterUrl,
       'type': _clampRequired(type, 50, 'TV'),
       'status': _clampRequired(status, 50, 'Ongoing'),
       'rating': _clampNullable(rating, 20),
       'genres': _sanitizeGenres(genres),
       'views': views.clamp(0, 2000000000),
-      'currentEpisode': currentEpisode?.clamp(0, 100000),
-      'savedAt': FieldValue.serverTimestamp(),
+      'current_episode': currentEpisode?.clamp(0, 100000),
+      'saved_at': savedAt.toUtc().toIso8601String(),
     };
   }
 }
 
-/// Active continue-watching progress stored at `users/{uid}/watch_progress/{animeId}`.
+/// Active continue-watching progress stored in Supabase `public.watch_progress`.
 class WatchProgressEntry {
   const WatchProgressEntry({
     required this.animeId,
@@ -289,11 +308,8 @@ class WatchProgressEntry {
     return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
   }
 
-  factory WatchProgressEntry.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) => WatchProgressEntry.fromFirestoreData(doc.id, doc.data() ?? const {});
-
-  factory WatchProgressEntry.fromFirestoreData(
+  /// Parses a legacy Firestore REST document map (one-time migration only).
+  factory WatchProgressEntry.fromLegacyMap(
     String docId,
     Map<String, dynamic> data,
   ) {
@@ -312,16 +328,15 @@ class WatchProgressEntry {
           : (epNum > 0 ? 'EP $epNum' : 'Movie'),
       positionSeconds: (data['positionSeconds'] as num?)?.toInt() ?? 0,
       durationSeconds: (data['durationSeconds'] as num?)?.toInt() ?? 1440,
-      updatedAt: data['updatedAt'] is Timestamp
-          ? (data['updatedAt'] as Timestamp).toDate()
-          : DateTime.fromMillisecondsSinceEpoch(0),
+      updatedAt:
+          _parseOptionalDate(data['updatedAt']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 
   factory WatchProgressEntry.fromSupabaseJson(Map<String, dynamic> row) {
     final epNum = (row['episode_number'] as num?)?.toInt() ?? 1;
     final rawLabel = (row['episode_label'] as String?)?.trim();
-    final rawUpdatedAt = row['updated_at']?.toString();
     return WatchProgressEntry(
       animeId: (row['anime_id'] as String?)?.trim() ?? '',
       title: (row['title'] as String?)?.trim() ?? 'Tanpa Judul',
@@ -334,29 +349,14 @@ class WatchProgressEntry {
       positionSeconds: (row['position_seconds'] as num?)?.toInt() ?? 0,
       durationSeconds: (row['duration_seconds'] as num?)?.toInt() ?? 1440,
       revision: (row['revision'] as num?)?.toInt(),
-      updatedAt: rawUpdatedAt != null
-          ? (DateTime.tryParse(rawUpdatedAt)?.toLocal() ??
-                DateTime.fromMillisecondsSinceEpoch(0))
-          : DateTime.fromMillisecondsSinceEpoch(0),
+      updatedAt:
+          _parseOptionalDate(row['updated_at']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
-  }
-
-  Map<String, dynamic> toFirestore() {
-    return <String, dynamic>{
-      'animeId': animeId,
-      'title': title,
-      'posterUrl': posterUrl,
-      'bannerUrl': bannerUrl,
-      'episodeNumber': episodeNumber,
-      'episodeLabel': episodeLabel,
-      'positionSeconds': positionSeconds,
-      'durationSeconds': durationSeconds,
-      'updatedAt': FieldValue.serverTimestamp(),
-    };
   }
 }
 
-/// Completed episode history stored at `users/{uid}/watch_history/{entryId}`.
+/// Completed episode history stored in Supabase `public.watch_history`.
 class WatchHistoryEntry {
   const WatchHistoryEntry({
     required this.id,
@@ -394,11 +394,8 @@ class WatchHistoryEntry {
     return 'Selesai ditonton · ${diff.inDays} hari lalu';
   }
 
-  factory WatchHistoryEntry.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) => WatchHistoryEntry.fromFirestoreData(doc.id, doc.data() ?? const {});
-
-  factory WatchHistoryEntry.fromFirestoreData(
+  /// Parses a legacy Firestore REST document map (one-time migration only).
+  factory WatchHistoryEntry.fromLegacyMap(
     String docId,
     Map<String, dynamic> data,
   ) {
@@ -414,16 +411,15 @@ class WatchHistoryEntry {
           ? rawLabel
           : (epNum > 0 ? 'Ep $epNum' : 'Movie'),
       watchedMinutes: (data['watchedMinutes'] as num?)?.toInt() ?? 24,
-      watchedAt: data['watchedAt'] is Timestamp
-          ? (data['watchedAt'] as Timestamp).toDate()
-          : DateTime.fromMillisecondsSinceEpoch(0),
+      watchedAt:
+          _parseOptionalDate(data['watchedAt']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 
   factory WatchHistoryEntry.fromSupabaseJson(Map<String, dynamic> row) {
     final epNum = (row['episode_number'] as num?)?.toInt() ?? 1;
     final rawLabel = (row['episode_label'] as String?)?.trim();
-    final rawWatchedAt = row['watched_at']?.toString();
     return WatchHistoryEntry(
       id:
           (row['entry_id'] as String?)?.trim() ??
@@ -437,23 +433,10 @@ class WatchHistoryEntry {
           ? rawLabel
           : (epNum > 0 ? 'Ep $epNum' : 'Movie'),
       watchedMinutes: (row['watched_minutes'] as num?)?.toInt() ?? 24,
-      watchedAt: rawWatchedAt != null
-          ? (DateTime.tryParse(rawWatchedAt)?.toLocal() ??
-                DateTime.fromMillisecondsSinceEpoch(0))
-          : DateTime.fromMillisecondsSinceEpoch(0),
+      watchedAt:
+          _parseOptionalDate(row['watched_at']) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
-  }
-
-  Map<String, dynamic> toFirestore() {
-    return <String, dynamic>{
-      'animeId': animeId,
-      'title': title,
-      'posterUrl': posterUrl,
-      'episodeNumber': episodeNumber,
-      'episodeLabel': episodeLabel,
-      'watchedMinutes': watchedMinutes,
-      'watchedAt': FieldValue.serverTimestamp(),
-    };
   }
 }
 

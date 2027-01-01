@@ -254,6 +254,7 @@ class NobarPlayerArgs {
     this.posterUrl,
     this.bannerUrl,
     this.adoptedPlayback,
+    this.adoptedTracker,
   });
 
   final String roomCode;
@@ -268,6 +269,7 @@ class NobarPlayerArgs {
   final String? posterUrl;
   final String? bannerUrl;
   final Object? adoptedPlayback;
+  final Object? adoptedTracker;
 
   String get displayRoomTitle =>
       roomName.trim().isNotEmpty ? roomName.trim() : 'Room $roomCode';
@@ -278,6 +280,7 @@ class NobarPlayerArgs {
     NobarRole? initialRole,
     int? viewerCount,
     Object? adoptedPlayback,
+    Object? adoptedTracker,
   }) {
     return NobarPlayerArgs(
       roomCode: roomCode,
@@ -292,6 +295,7 @@ class NobarPlayerArgs {
       posterUrl: posterUrl,
       bannerUrl: bannerUrl,
       adoptedPlayback: adoptedPlayback ?? this.adoptedPlayback,
+      adoptedTracker: adoptedTracker ?? this.adoptedTracker,
     );
   }
 }

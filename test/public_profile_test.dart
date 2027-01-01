@@ -6,15 +6,49 @@ import 'package:omnime/core/data/public_profile_repository.dart';
 import 'package:omnime/core/models/public_profile_models.dart';
 import 'package:omnime/features/profile/widgets/profile_image_crop_editor.dart';
 
-Uint8List _fakeWebp({String chunk = 'VP8 ', int vp8xFlags = 0}) {
-  final bytes = Uint8List(32);
-  bytes.setRange(0, 4, 'RIFF'.codeUnits);
-  final bd = ByteData.sublistView(bytes);
-  bd.setUint32(4, bytes.length - 8, Endian.little);
-  bytes.setRange(8, 12, 'WEBP'.codeUnits);
-  bytes.setRange(12, 16, chunk.codeUnits);
+Uint8List _fakeWebp({
+  String chunk = 'VP8 ',
+  int vp8xFlags = 0,
+  bool includeImageChunk = true,
+  bool appendAnim = false,
+}) {
+  final chunks = <Uint8List>[];
+  Uint8List makeChunk(String tag, Uint8List data) {
+    final pad = data.length & 1;
+    final out = Uint8List(8 + data.length + pad);
+    out.setRange(0, 4, tag.codeUnits);
+    ByteData.sublistView(out).setUint32(4, data.length, Endian.little);
+    out.setRange(8, 8 + data.length, data);
+    return out;
+  }
+
   if (chunk == 'VP8X') {
-    bytes[20] = vp8xFlags;
+    final d = Uint8List(10)..[0] = vp8xFlags;
+    chunks.add(makeChunk('VP8X', d));
+    if (includeImageChunk) {
+      final img = Uint8List(5)..[0] = 0x2f;
+      chunks.add(makeChunk('VP8L', img));
+    }
+  } else if (chunk == 'VP8L') {
+    final img = Uint8List(5)..[0] = 0x2f;
+    chunks.add(makeChunk('VP8L', img));
+  } else {
+    final img = Uint8List(10);
+    chunks.add(makeChunk(chunk, img));
+  }
+  if (appendAnim) {
+    chunks.add(makeChunk('ANIM', Uint8List(6)));
+  }
+
+  final bodyLen = 4 + chunks.fold<int>(0, (s, c) => s + c.length);
+  final bytes = Uint8List(8 + bodyLen);
+  bytes.setRange(0, 4, 'RIFF'.codeUnits);
+  ByteData.sublistView(bytes).setUint32(4, bodyLen, Endian.little);
+  bytes.setRange(8, 12, 'WEBP'.codeUnits);
+  var pos = 12;
+  for (final c in chunks) {
+    bytes.setRange(pos, pos + c.length, c);
+    pos += c.length;
   }
   return bytes;
 }
@@ -83,6 +117,18 @@ void main() {
       );
       expect(
         PublicProfileRepository.isValidWebp(_fakeWebp(chunk: 'VP8X', vp8xFlags: 0x02)),
+        isFalse,
+      );
+      expect(
+        PublicProfileRepository.isValidWebp(
+          _fakeWebp(chunk: 'VP8X', includeImageChunk: false),
+        ),
+        isFalse,
+      );
+      expect(
+        PublicProfileRepository.isValidWebp(
+          _fakeWebp(chunk: 'VP8X', appendAnim: true),
+        ),
         isFalse,
       );
       expect(

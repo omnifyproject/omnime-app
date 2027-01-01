@@ -15,6 +15,8 @@ import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_artwork.dart';
 import '../../core/widgets/omnime_shimmer.dart';
 import '../../core/widgets/omnime_toast.dart';
+import '../streak/models/mission_models.dart';
+import '../streak/providers/streak_providers.dart';
 import '../streak/widgets/community.dart' show ice, ink, muted;
 import 'providers/profile_providers.dart';
 import 'providers/public_profile_providers.dart';
@@ -59,9 +61,18 @@ class _EditPublicProfileScreenState
   bool get _busy => _saving || _pickingBanner || _pickingAvatar;
 
   void _initFromProfile(PublicProfile? existing) {
-    if (_initialized) return;
     final user = ref.read(profileUserProvider);
     if (user == null) return;
+    if (_initialized && _uid == user.uid) return;
+    if (_initialized && _uid != user.uid) {
+      _pendingBannerBytes = null;
+      _pendingBannerSource = null;
+      _deleteRemoteBanner = false;
+      _pendingAvatarBytes = null;
+      _pendingAvatarSource = null;
+      _deleteRemoteAvatar = false;
+      _errorMessage = null;
+    }
     final stats = ref.read(userProfileStatsProvider).valueOrNull;
 
     _uid = user.uid;
@@ -414,64 +425,14 @@ class _EditPublicProfileScreenState
 
   Future<void> _editPickNote(int index) async {
     final current = _picks[index];
-    final controller = TextEditingController(text: current.note);
     final result = await showDialog<String>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      builder: (dialogContext) => Dialog(
-        backgroundColor: OmnimeColors.surfaceCard,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: OmnimeColors.borderMedium),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                current.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: ink(15),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: controller,
-                maxLength: 120,
-                maxLines: 3,
-                style: ink(14, Colors.white, FontWeight.w400),
-                decoration: _fieldDecoration(
-                  'Catatan singkat kenapa kamu suka anime ini',
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text('Batal', style: ink(14, muted)),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: OmnimeColors.primaryBlue,
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: () =>
-                        Navigator.of(dialogContext).pop(controller.text.trim()),
-                    child: const Text('Simpan'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+      builder: (_) => _PickNoteDialog(
+        title: current.title,
+        initialNote: current.note,
       ),
     );
-    controller.dispose();
     if (result != null && mounted) {
       setState(() => _picks[index] = current.copyWith(note: result));
     }
@@ -496,20 +457,16 @@ class _EditPublicProfileScreenState
       var nextBannerRef = _bannerRef;
       var nextAvatarUrl = _avatarUrl;
 
-      if (_pendingBannerBytes != null) {
+      if (_pendingBannerBytes != null && _initialProfile?.bannerBlocked != true) {
         nextBannerRef = await uploadMyBannerWebp(ref, _pendingBannerBytes!);
       } else if (_deleteRemoteBanner && repo.isMediaUploadConfigured) {
-        try {
-          await repo.deleteBanner();
-        } catch (_) {}
+        await repo.deleteBanner();
       }
 
       if (_pendingAvatarBytes != null) {
         nextAvatarUrl = await uploadMyAvatarWebp(ref, _pendingAvatarBytes!);
       } else if (_deleteRemoteAvatar && repo.isMediaUploadConfigured) {
-        try {
-          await repo.deleteAvatar();
-        } catch (_) {}
+        await repo.deleteAvatar();
       }
 
       final payload = buildDraftPublicProfile(
@@ -528,16 +485,35 @@ class _EditPublicProfileScreenState
       );
 
       await saveMyPublicProfile(ref, payload);
+      ref.read(streakRepositoryProvider).invalidateLeaderboardCache(_uid);
+      List<CompletedMissionNotice> freshMissions =
+          const <CompletedMissionNotice>[];
+      try {
+        final missionsNotifier = ref.read(myMissionsProvider.notifier);
+        final refreshed = await missionsNotifier.refresh();
+        if (refreshed != null) {
+          freshMissions = missionsNotifier.claimNotices(refreshed.completedNow);
+        }
+      } catch (_) {}
       if (!mounted) return;
+      final rootCtx = Navigator.of(context, rootNavigator: true).context;
+      _pendingBannerBytes = null;
       _pendingBannerSource = null;
+      _pendingAvatarBytes = null;
       _pendingAvatarSource = null;
+      _deleteRemoteBanner = false;
+      _deleteRemoteAvatar = false;
+      if (freshMissions.isNotEmpty) {
+        notifyCompletedMissions(rootCtx, freshMissions);
+      } else {
+        showOmnimeToast(
+          rootCtx,
+          message: 'Profil berhasil diperbarui',
+          icon: LucideIcons.circle_check,
+          tone: OmnimeToastTone.success,
+        );
+      }
       _pop();
-      showOmnimeToast(
-        context,
-        message: 'Profil berhasil diperbarui',
-        icon: LucideIcons.circle_check,
-        tone: OmnimeToastTone.success,
-      );
     } on PublicProfileException catch (e) {
       if (mounted) setState(() => _errorMessage = e.message);
     } catch (_) {
@@ -557,6 +533,7 @@ class _EditPublicProfileScreenState
       return CachedNetworkImage(
         imageUrl: _bannerRef,
         fit: BoxFit.cover,
+        memCacheWidth: 960,
         errorWidget: (_, _, _) => Image.asset(
           kDefaultBannerAsset,
           fit: BoxFit.cover,
@@ -592,6 +569,8 @@ class _EditPublicProfileScreenState
       return CachedNetworkImage(
         imageUrl: url,
         fit: BoxFit.cover,
+        memCacheWidth: 282,
+        memCacheHeight: 282,
         placeholder: (_, _) => fallback,
         errorWidget: (_, _, _) => fallback,
       );
@@ -669,7 +648,9 @@ class _EditPublicProfileScreenState
                                       right: 0,
                                       height: 152,
                                       child: GestureDetector(
-                                        onTap: uploadEnabled ? _pickBanner : null,
+                                        onTap: (uploadEnabled && !blocked)
+                                            ? _pickBanner
+                                            : null,
                                         child: ClipRRect(
                                           borderRadius: BorderRadius.circular(18),
                                           child: Stack(
@@ -688,7 +669,7 @@ class _EditPublicProfileScreenState
                                                   ),
                                                 ),
                                               ),
-                                              if (uploadEnabled)
+                                              if (uploadEnabled && !blocked)
                                                 Positioned(
                                                   right: 12,
                                                   top: 12,
@@ -1073,7 +1054,9 @@ class _EditPublicProfileScreenState
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
       backgroundColor: OmnimeColors.obsidian,
       body: SafeArea(
         child: Column(
@@ -1143,6 +1126,7 @@ class _EditPublicProfileScreenState
           ],
         ),
       ),
+    ),
     );
   }
 
@@ -1208,6 +1192,110 @@ class _BadgePill extends StatelessWidget {
           if (loading || icon != null) const SizedBox(width: 5),
           Text(label, style: ink(11.5, Colors.white, FontWeight.w600)),
         ],
+      ),
+    );
+  }
+}
+
+class _PickNoteDialog extends StatefulWidget {
+  const _PickNoteDialog({required this.title, required this.initialNote});
+
+  final String title;
+  final String initialNote;
+
+  @override
+  State<_PickNoteDialog> createState() => _PickNoteDialogState();
+}
+
+class _PickNoteDialogState extends State<_PickNoteDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialNote,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: OmnimeColors.surfaceCard,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: OmnimeColors.borderMedium),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: ink(15),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _controller,
+              maxLength: 120,
+              maxLines: 3,
+              style: ink(14, Colors.white, FontWeight.w400),
+              decoration: InputDecoration(
+                hintText: 'Catatan singkat kenapa kamu suka anime ini',
+                hintStyle: ink(13, muted, FontWeight.w400),
+                filled: true,
+                fillColor: OmnimeColors.surfaceCard,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(
+                    color: OmnimeColors.borderSubtle,
+                  ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(
+                    color: OmnimeColors.borderSubtle,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(
+                    color: OmnimeColors.primaryBlue,
+                    width: 1.4,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text('Batal', style: ink(14, muted)),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: OmnimeColors.primaryBlue,
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: () =>
+                      Navigator.of(context).pop(_controller.text.trim()),
+                  child: const Text('Simpan'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

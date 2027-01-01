@@ -24,10 +24,11 @@ import '../nobar/nobar_rooms_screen.dart';
 import '../notifications/models/notification_item.dart';
 import '../notifications/notifications_view.dart';
 import '../notifications/providers/notifications_providers.dart';
-import '../profile/providers/profile_providers.dart';
 import '../profile/profile_view.dart';
+import '../profile/providers/profile_providers.dart';
 import '../schedule/schedule_view.dart';
 import '../search/search_anime_screen.dart';
+import '../streak/providers/streak_providers.dart';
 import 'providers/home_providers.dart';
 import 'widgets/home_discover_view.dart';
 
@@ -203,7 +204,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(userProfileBootstrapProvider);
     // Automatically push newly arrived episode releases whenever notificationItems
     // or reminder setting updates across any tab or pull-to-refresh.
     ref.listen<List<OmnimeNotificationItem>>(
@@ -364,7 +364,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     child: ElevatedButton(
                       onPressed: () async {
                         Navigator.of(sheetContext).pop();
-                        await ref.read(authServiceProvider).signOut();
+                        final auth = ref.read(authServiceProvider);
+                        final uid = auth.currentUser?.uid;
+                        if (uid != null && uid.isNotEmpty) {
+                          ref
+                              .read(streakRepositoryProvider)
+                              .invalidateLeaderboardCache(uid);
+                          ref
+                              .read(userProfileRepositoryProvider)
+                              .resetSessionCaches(uid);
+                        }
+                        await auth.signOut();
                         if (!context.mounted) return;
                         context.go('/onboarding');
                       },

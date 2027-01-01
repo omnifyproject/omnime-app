@@ -27,6 +27,7 @@ import '../notifications/providers/notifications_providers.dart';
 import '../player/models/stream_models.dart';
 import '../player/stream_player_screen.dart';
 import '../profile/providers/profile_providers.dart';
+import '../streak/providers/streak_providers.dart';
 import 'providers/anime_detail_provider.dart';
 
 part 'widgets/detail_cards.dart';
@@ -163,12 +164,13 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
           tone: saved ? OmnimeToastTone.success : OmnimeToastTone.info,
           icon: saved ? LucideIcons.bookmark_check : LucideIcons.bookmark,
         );
+        if (saved) unawaited(refreshAndNotifyMissions(context, ref));
       }
     } catch (_) {
       if (mounted) {
         _showToast(
           'Gagal menyimpan anime',
-          subtitle: 'Pastikan Cloud Firestore & rules sudah aktif di Firebase.',
+          subtitle: 'Periksa koneksi internet lalu coba lagi.',
           tone: OmnimeToastTone.error,
           icon: LucideIcons.circle_alert,
         );

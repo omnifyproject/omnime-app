@@ -266,6 +266,12 @@ void main() {
 
       final adapter = _MockPostgrestAdapter((opts) {
         final path = opts.uri.path;
+        if (path.endsWith('/rpc/watch_migration_state')) {
+          return (
+            statusCode: 200,
+            body: {'status': 'ready', 'cursors': {}, 'finished': []},
+          );
+        }
         if (path.endsWith('/rpc/watch_playback_state')) {
           return (
             statusCode: 200,
@@ -449,6 +455,12 @@ void main() {
     'checkpoint never adopts a newer revision from a lookup or display refresh',
     () async {
       final adapter = _MockPostgrestAdapter((request) {
+        if (request.path.endsWith('/watch_migration_state')) {
+          return (
+            statusCode: 200,
+            body: {'status': 'ready', 'cursors': {}, 'finished': []},
+          );
+        }
         if (request.method == 'GET') {
           return (
             statusCode: 200,

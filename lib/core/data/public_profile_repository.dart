@@ -147,6 +147,10 @@ class PublicProfileRepository {
       await writeCachedProfile(parsed);
       return parsed;
     }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_cacheKeyFor(cleanId));
+    } catch (_) {}
     return null;
   }
 
@@ -192,13 +196,21 @@ class PublicProfileRepository {
     return saved;
   }
 
+  static final RegExp _googleAvatarHostRe = RegExp(
+    r'^lh\d+\.googleusercontent\.com$',
+  );
+
   static bool isManagedAvatarUrl(String? raw) {
     final url = sanitizePublicHttpsUrl(raw);
     if (url == null) return false;
     final uri = Uri.tryParse(url);
     if (uri == null) return false;
     final host = uri.host.toLowerCase();
-    if (host.endsWith('googleusercontent.com')) return false;
+    if (_googleAvatarHostRe.hasMatch(host) ||
+        host == 'googleusercontent.com' ||
+        host.endsWith('.googleusercontent.com')) {
+      return false;
+    }
     return uri.path.startsWith('/avatars/');
   }
 
@@ -207,12 +219,32 @@ class PublicProfileRepository {
     final riff = String.fromCharCodes(bytes.sublist(0, 4));
     final webp = String.fromCharCodes(bytes.sublist(8, 12));
     if (riff != 'RIFF' || webp != 'WEBP') return false;
-    final chunk = String.fromCharCodes(bytes.sublist(12, 16));
-    if (chunk != 'VP8 ' && chunk != 'VP8L' && chunk != 'VP8X') return false;
-    if (chunk == 'VP8X' && bytes.lengthInBytes >= 21 && (bytes[20] & 0x02) != 0) {
+    final view = ByteData.sublistView(bytes);
+    if (view.getUint32(4, Endian.little) + 8 != bytes.lengthInBytes) {
       return false;
     }
-    return true;
+    final first = String.fromCharCodes(bytes.sublist(12, 16));
+    if (first != 'VP8 ' && first != 'VP8L' && first != 'VP8X') return false;
+    var offset = 12;
+    var hasImageChunk = false;
+    while (offset < bytes.lengthInBytes) {
+      if (offset + 8 > bytes.lengthInBytes) return false;
+      final tag = String.fromCharCodes(bytes.sublist(offset, offset + 4));
+      final size = view.getUint32(offset + 4, Endian.little);
+      final dataStart = offset + 8;
+      final padded = size + (size & 1);
+      if (dataStart + padded > bytes.lengthInBytes) return false;
+      if (tag == 'ANIM' || tag == 'ANMF') return false;
+      if (tag == 'VP8X') {
+        if (offset != 12 || size != 10 || (bytes[dataStart] & 0x02) != 0) {
+          return false;
+        }
+      } else if (tag == 'VP8 ' || tag == 'VP8L') {
+        hasImageChunk = true;
+      }
+      offset = dataStart + padded;
+    }
+    return hasImageChunk;
   }
 
   /// Max 500 KB static WebP.

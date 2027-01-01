@@ -450,9 +450,10 @@ class _SearchMatch extends StatelessWidget {
   final String query;
   @override
   Widget build(BuildContext context) {
-    final index = query.isEmpty
-        ? -1
-        : anime.title.toLowerCase().indexOf(query.toLowerCase());
+    final match = query.isEmpty
+        ? null
+        : RegExp(RegExp.escape(query), caseSensitive: false)
+              .firstMatch(anime.title);
     final meta = [
       anime.type,
       if (anime.currentEpisode != null && anime.currentEpisode! > 0)
@@ -485,7 +486,7 @@ class _SearchMatch extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (index < 0 || index + query.length > title.length)
+                    if (match == null)
                       Text(
                         title,
                         style: style,
@@ -496,20 +497,15 @@ class _SearchMatch extends StatelessWidget {
                       Text.rich(
                         TextSpan(
                           children: [
-                            TextSpan(text: title.substring(0, index)),
+                            TextSpan(text: title.substring(0, match.start)),
                             TextSpan(
-                              text: title.substring(
-                                index,
-                                index + query.length,
-                              ),
+                              text: title.substring(match.start, match.end),
                               style: const TextStyle(
                                 color: Color(0xff9ac3ff),
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                            TextSpan(
-                              text: title.substring(index + query.length),
-                            ),
+                            TextSpan(text: title.substring(match.end)),
                           ],
                         ),
                         style: style,

@@ -26,8 +26,8 @@ Future<void> main() async {
   NetworkSecurityService.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(OmnimeTheme.systemOverlayStyle);
 
-  // Inspect VPN/Proxy state BEFORE Firebase starts any Firestore gRPC connections.
-  final initialSecurity = await NetworkSecurityService.checkNow();
+  // Inspect VPN/Proxy state before starting background network requests.
+  await NetworkSecurityService.checkNow();
 
   await Future.wait<void>([
     Firebase.initializeApp(
@@ -37,10 +37,9 @@ Future<void> main() async {
         FirebaseMessaging.onBackgroundMessage(omnimeFcmBackgroundHandler);
         await FcmNotificationService.initialize();
       }
-      if (initialSecurity.isBlocked) {
-        await NetworkSecurityService.syncFirestoreNetworkState(true);
-      }
-    }).catchError((Object _) {}),
+    }).catchError((Object error) {
+      debugPrint('[Omnime] Firebase init skipped: $error');
+    }),
     HomeCacheStore.preload(),
     LiquidGlassShaderCache.ensureLoaded().then((_) {}),
   ]);

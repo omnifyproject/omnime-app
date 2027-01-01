@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -17,6 +19,7 @@ import '../detail/anime_detail_screen.dart';
 import '../detail/providers/anime_detail_provider.dart';
 import '../profile/providers/profile_providers.dart';
 import '../search/search_anime_screen.dart';
+import '../streak/providers/streak_providers.dart';
 import 'providers/upcoming_providers.dart';
 
 /// Upcoming anime showcase screen featuring spotlight hero card, 2x2 grid,
@@ -184,12 +187,13 @@ class _UpcomingAnimeScreenState extends ConsumerState<UpcomingAnimeScreen> {
             : (isReminderCopy ? LucideIcons.bell : LucideIcons.bookmark),
         tone: saved ? OmnimeToastTone.success : OmnimeToastTone.info,
       );
+      if (saved) unawaited(refreshAndNotifyMissions(context, ref));
     } catch (_) {
       if (!mounted) return;
       showOmnimeToast(
         context,
         message: 'Gagal menyimpan anime',
-        subtitle: 'Pastikan Cloud Firestore & rules sudah aktif di Firebase.',
+        subtitle: 'Periksa koneksi internet lalu coba lagi.',
         icon: LucideIcons.circle_alert,
         tone: OmnimeToastTone.error,
       );

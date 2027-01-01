@@ -6,6 +6,20 @@ compatibility_date = "2026-12-01"
 binding = "MEDIA_BUCKET"
 bucket_name = "omnime-media"
 
+[[ratelimits]]
+name = "UPLOAD_RATE_LIMITER"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 2
+period = 10
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
 [vars]
 FIREBASE_PROJECT_ID = "GANTI_DENGAN_FIREBASE_PROJECT_ID"
 MEDIA_PUBLIC_BASE_URL = "https://media.domainkamu.com"

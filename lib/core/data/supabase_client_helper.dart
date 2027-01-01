@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
+import '../security/network_security_guard.dart';
+
 typedef FirebaseIdTokenProvider = Future<String?> Function({bool forceRefresh});
 
 /// Accepts only `https://` base URLs with a valid host and trims trailing slashes.
@@ -36,12 +38,20 @@ Map<String, String> buildSupabaseHeaders({
   'Prefer': ?prefer,
 };
 
+/// Converts a dynamic map into a `Map<String, dynamic>`.
+Map<String, dynamic> asStringMap(Map<dynamic, dynamic> raw) =>
+    raw.map((k, v) => MapEntry(k.toString(), v));
+
 /// Sends an authenticated request and retries once with a refreshed token on 401.
 /// Returns `null` when no token is available.
 Future<Response<dynamic>?> sendAuthedSupabaseRequest({
   required FirebaseIdTokenProvider tokenProvider,
   required Future<Response<dynamic>> Function(String token) send,
 }) async {
+  final sec = await NetworkSecurityService.ensureSafe();
+  if (sec.isBlocked) {
+    throw StateError('Koneksi diblokir saat VPN atau proxy aktif.');
+  }
   final token = (await tokenProvider())?.trim();
   if (token == null || token.isEmpty) return null;
   final res = await send(token);

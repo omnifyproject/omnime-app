@@ -33,9 +33,11 @@ final myPublicProfileProvider = FutureProvider<PublicProfile?>((ref) async {
   return repo.fetchProfile(user.uid);
 });
 
-/// Fetches any user's public profile by Firebase UID.
-final publicProfileByIdProvider =
-    FutureProvider.family<PublicProfile?, String>((ref, userId) async {
+/// Fetches any user's public profile by Firebase UID (auto-disposed per session).
+final publicProfileByIdProvider = FutureProvider.autoDispose
+    .family<PublicProfile?, String>((ref, userId) async {
+      final viewerUid = ref.watch(profileUserProvider.select((u) => u?.uid));
+      if (viewerUid == null || viewerUid.isEmpty) return null;
       final cleanId = userId.trim();
       if (cleanId.isEmpty) return null;
       final repo = ref.watch(publicProfileRepositoryProvider);

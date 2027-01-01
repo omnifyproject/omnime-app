@@ -1021,6 +1021,7 @@ class StreakMinuteTracker {
     required StreakRepository repo,
     required String? uid,
     DateTime? now,
+    Future<StreakState> Function(String uid, int deltaMinutes)? sendBatch,
     void Function(StreakState updated)? onUpdate,
   }) {
     bindUser(uid);
@@ -1052,7 +1053,14 @@ class StreakMinuteTracker {
       _lastTickAt = ts;
     }
     if (_pendingMinutes > 0 && !_inFlight) {
-      unawaited(flush(repo: repo, uid: activeUid, onUpdate: onUpdate));
+      unawaited(
+        flush(
+          repo: repo,
+          uid: activeUid,
+          sendBatch: sendBatch,
+          onUpdate: onUpdate,
+        ),
+      );
     }
   }
 
@@ -1062,6 +1070,7 @@ class StreakMinuteTracker {
     bool roundHalfMinute = false,
     bool force = false,
     DateTime? now,
+    Future<StreakState> Function(String uid, int deltaMinutes)? sendBatch,
     void Function(StreakState updated)? onUpdate,
   }) async {
     bindUser(uid);
@@ -1082,7 +1091,9 @@ class StreakMinuteTracker {
     _pendingMinutes -= batch;
     _inFlight = true;
     try {
-      final updated = await repo.recordWatchMinutes(activeUid, batch);
+      final updated = sendBatch != null
+          ? await sendBatch(activeUid, batch)
+          : await repo.recordWatchMinutes(activeUid, batch);
       if (_uid != activeUid) return null;
       final uncredited = (batch - updated.minutesCredited).clamp(0, batch);
       if (uncredited > 0 && updated.minutesToday < 240) {

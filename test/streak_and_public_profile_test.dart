@@ -32,9 +32,6 @@ class _MockUser extends Fake implements User {
 
 class _MockRepo extends UserProfileRepository {
   @override
-  Future<void> ensureUserDocument(User user) async {}
-
-  @override
   Stream<UserProfileStats?> watchUserStats(String uid) => Stream.value(
     const UserProfileStats(
       uid: 'demo-uid',
@@ -421,12 +418,23 @@ void main() {
           ],
         },
         LeaderboardMetric.streak,
+        viewerUid: 'u_me_outside',
       );
       expect(outsideTop50.myEntry?.id, 'u_me_outside');
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            activeStreakProvider.overrideWithValue(
+              StreakState.fromSupabaseJson(const <String, dynamic>{
+                'user_id': 'u_me_outside',
+                'current_streak': 3,
+                'longest_streak': 3,
+                'total_xp': 120,
+                'level': 1,
+                'today_wib': '2027-01-01',
+              }),
+            ),
             leaderboardProvider(
               LeaderboardMetric.streak,
             ).overrideWith((ref) async => outsideTop50),

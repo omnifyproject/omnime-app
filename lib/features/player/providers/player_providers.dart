@@ -110,6 +110,9 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
   Timer? _ticker;
   VideoPlayerController? _liveController;
   NobarPlayback? _nobar;
+  StreakMinuteTracker? _nobarTracker;
+  Future<StreakState> Function(String uid, int deltaMinutes)? _nobarSendBatch;
+  void Function(int posSec, int durSec, {bool force})? _onPersistProgress;
 
   VideoPlayerController? get liveController => _liveController;
 
@@ -117,6 +120,9 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
     FloatingPipSession session, {
     VideoPlayerController? controller,
     NobarPlayback? nobar,
+    StreakMinuteTracker? nobarTracker,
+    Future<StreakState> Function(String uid, int deltaMinutes)? nobarSendBatch,
+    void Function(int posSec, int durSec, {bool force})? onPersistProgress,
   }) {
     assert(controller == null || nobar == null);
     if (!identical(state?.continuity, session.continuity)) {
@@ -129,6 +135,9 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
     }
     _detachNobar(dispose: !identical(_nobar, nobar));
     _nobar = nobar;
+    _nobarTracker = nobar == null ? null : nobarTracker;
+    _nobarSendBatch = nobar == null ? null : nobarSendBatch;
+    _onPersistProgress = nobar == null ? onPersistProgress : null;
     _liveController = controller;
     state = session;
     session.continuity?.onSleep = pauseIfPlaying;
@@ -159,7 +168,28 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
 
   void _detachNobar({required bool dispose}) {
     final playback = _nobar;
+    final tracker = _nobarTracker;
+    final sendBatch = _nobarSendBatch;
+    final repo = _streakRepo;
     _nobar = null;
+    _nobarTracker = null;
+    _nobarSendBatch = null;
+    if (tracker != null) {
+      if (dispose && repo != null && sendBatch != null) {
+        unawaited(
+          tracker.flush(
+            repo: repo,
+            uid: _currentUid?.call(),
+            roundHalfMinute: true,
+            force: true,
+            sendBatch: sendBatch,
+            onUpdate: _onStreakUpdated,
+          ),
+        );
+      } else {
+        tracker.pause();
+      }
+    }
     playback?.removeListener(_onNobarChanged);
     if (dispose) playback?.dispose();
   }
@@ -246,6 +276,19 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
         uid: _currentUid?.call(),
         onUpdate: _onStreakUpdated,
       );
+      _onPersistProgress?.call(nextPos, nextDur);
+    } else if (repo != null &&
+        _nobar != null &&
+        _nobarTracker != null &&
+        _nobarSendBatch != null) {
+      _nobarTracker!.recordPlaybackTick(
+        isPlaying: nextPlaying,
+        isBuffering: val.isBuffering,
+        repo: repo,
+        uid: _currentUid?.call(),
+        sendBatch: _nobarSendBatch,
+        onUpdate: _onStreakUpdated,
+      );
     }
 
     if (nextPos != current.positionSeconds ||
@@ -318,6 +361,15 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
       }
     }
     if (disposeController) {
+      final current = state;
+      if (current != null && _nobar == null) {
+        _onPersistProgress?.call(
+          current.positionSeconds,
+          current.durationSeconds,
+          force: true,
+        );
+      }
+      _onPersistProgress = null;
       final repo = _streakRepo;
       final tracker = state?.continuity?.streakTracker;
       if (repo != null && tracker != null) {
@@ -333,6 +385,7 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
       }
       state?.continuity?.close();
     } else {
+      _onPersistProgress = null;
       state?.continuity?.streakTracker.pause();
       state?.continuity?.handoff(vc);
     }
@@ -356,11 +409,13 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
     FloatingPipSession session,
     VideoPlayerController? controller,
     NobarPlayback? nobar,
+    StreakMinuteTracker? nobarTracker,
   })? consumeForExpandWithController() {
     final current = state;
     if (current == null) return null;
     final vc = _liveController;
     final nobar = _nobar;
+    final tracker = _nobarTracker;
     // Never call exitSystemPip() / moveTaskToBack() when expanding back to full player!
     closePip(
       disposeController: false,
@@ -380,7 +435,12 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
         bannerUrl: current.bannerUrl,
       ),
     );
-    return (session: current, controller: nobar == null ? vc : null, nobar: nobar);
+    return (
+      session: current,
+      controller: nobar == null ? vc : null,
+      nobar: nobar,
+      nobarTracker: nobar == null ? null : tracker,
+    );
   }
 
   FloatingPipSession? consumeForExpand() {

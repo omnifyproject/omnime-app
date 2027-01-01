@@ -1,33 +1,53 @@
-# Setup penyimpanan tontonan
+# Setup Supabase (Supabase-Only)
 
-Firebase Auth dan FCM tetap dipakai. Firestore menyimpan profil dan statistik. Supabase hanya mengambil alih bookmark, progres, dan riwayat akun yang sudah selesai migrasi.
+Mulai `v1.1.x`, **Firebase hanya dipakai untuk Auth (Google Sign-In / JWT) dan FCM**. Seluruh data baca/tulis aplikasi (bookmark, progres tonton, riwayat episode, profil publik, streak, level, misi, dan sesi Nobar) disimpan di **Supabase Postgres**. SDK `cloud_firestore` sudah dihapus dari aplikasi.
 
-## Siapkan staging
+## Setup 1-Langkah untuk Developer Baru
 
-1. Daftarkan **project Firebase yang benar** di Supabase Third-Party Auth. Untuk self-host, pastikan hanya issuer/audience proyek tersebut yang diterima sebelum mengaktifkan Data API.
-2. Untuk database baru, jalankan [skema dasar](../supabase/schema.sql). Untuk database existing yang sudah memakai skema itu, **jangan jalankan ulang skema dasar**. Jalankan [migrasi ordering](../supabase/migrations/20261222000100_watch_ordering.sql), lalu [migrasi cutover](../supabase/migrations/20261222000200_watch_cutover.sql) dengan akun pengelola database. Terapkan kedua migrasi bersama perubahan Firestore Rules dalam rencana rollout yang diuji di staging terlebih dahulu.
-3. Build klien dengan `SUPABASE_URL` HTTPS dan `SUPABASE_ANON_KEY` berisi publishable/anon key. Jangan masukkan service-role key ke APK. Tanpa kedua define itu, hanya akun non-cutover yang memakai Firestore.
+1. Di **Supabase Dashboard -> Authentication -> Sign In / Providers -> Third-Party Auth -> Add Firebase**, masukkan **Firebase Project ID** kamu.
+2. Buka [supabase/schema_all.sql](../supabase/schema_all.sql), ganti `'your-firebase-project-id'` dengan Firebase Project ID milikmu, lalu jalankan sekali di **SQL Editor** (aman dijalankan ulang / idempotent).
+3. *(Opsional)* Jika kamu men-deploy template Cloudflare R2 Media Worker (`workers/media-worker/`) untuk avatar/banner kustom, daftarkan domain custom R2 milikmu:
+   ```sql
+   update public.app_media_config
+   set allowed_media_hosts = array['media.domainkamu.com']
+   where id = 1;
+   ```
+4. Build APK dengan `SUPABASE_URL` HTTPS dan `SUPABASE_ANON_KEY` (publishable/anon key saja, **jangan pernah memasukkan `service_role` key**):
+   ```bash
+   flutter build apk --release \
+     --dart-define=SUPABASE_URL=https://xxxx.supabase.co \
+     --dart-define=SUPABASE_ANON_KEY=sb_publishable_xxxx \
+     --dart-define=MEDIA_UPLOAD_URL=https://upload.domainkamu.com
+   ```
 
-Migrasi cutover mematikan write tabel langsung pada klien Supabase lama. Pastikan akun beta punya jalur upgrade ke build kompatibel sebelum mengaktifkannya. Firestore Rules membiarkan klien lama membaca arsip watch data setelah cutover, tetapi menolak penulisannya. Jangan menjanjikan sinkronisasi di klien lama untuk akun tersebut.
+Tanpa `--dart-define=ENABLE_LEGACY_FIRESTORE_MIGRATION=true` (default **`false`**), akun baru langsung memanggil `claim_watch_migration(uid, false)` dan berstatus `ready` tanpa satu pun panggilan ke Firestore.
 
-## Pindahkan akun secara bertahap
+## Upgrade Database Existing
 
-1. Cadangkan ketiga koleksi. Pilih sumber data resmi akun sebelum mengubah routing. Untuk akun yang sudah pernah menulis di beta Supabase, periksa salinan mana yang terbaru, termasuk penghapusan. Data lama saja tidak bisa membuktikan bookmark mana yang sengaja dihapus.
-2. Pastikan tidak ada penghapusan riwayat Firestore yang masih berjalan. Di Firestore, dengan akses admin, buat dokumen `watch_store_cutovers/<uid>`. Keberadaan dokumen membekukan semua write klien pada tiga koleksi Firestore untuk UID itu. Pastikan klien lama memang ditolak sebelum mulai menyalin. Migrasi tidak menyalin cache lokal atau write Firestore yang belum diakui server.
-3. Untuk akun **Firestore-only**, buat row `public.watch_migrations` dengan `user_id` itu dan `status = 'importing'`. Klien kompatibel membaca halaman Firestore REST dengan token akun dan urutan ID dokumen. REST tidak membawa overlay write lokal dari SDK. Verifikasi dari staging bahwa konfigurasi Firebase mengizinkan panggilan REST ini. RPC menyimpan halaman dan cursor dalam satu transaksi, lalu mengubah status menjadi `ready` hanya setelah tiga koleksi selesai. Selama proses ini klien menunggu; kegagalan tidak mengaktifkan writer lain. Batas 100/10/60 hanya berlaku pada daftar yang ditampilkan, bukan data yang dipindahkan.
-4. Untuk akun **beta yang memakai Supabase**, pertahankan salinan Supabase yang sudah direkonsiliasi dan catat row `status = 'ready'` lewat admin. Jangan impor Firestore tanpa rekonsiliasi penghapusan, meskipun tabel Supabase terlihat kosong.
-5. Bandingkan jumlah dan contoh isi tiap koleksi, lalu uji dua perangkat, instal ulang, dan klien lama. Jangan memperluas kelompok akun jika `status` belum `ready` atau jumlah tidak sesuai. Cursor dan status berada di server; instalasi baru tidak mengulang impor akun siap. Daftar yang masih terbuka ikut berpindah setelah perangkat menerima marker dari server dan impor siap.
+Jika kamu sudah menjalankan migrasi lama (`20261222000100` sampai `20270101001100`), cukup jalankan [supabase/migrations/20270101001200_supabase_only_cutover.sql](../supabase/migrations/20270101001200_supabase_only_cutover.sql). Migrasi ini:
+- Menambahkan `public.app_auth_config` dan `public._firebase_issuer()` (mengganti hardcode project ID di seluruh policy RLS dan RPC).
+- Menghapus policy `watch_ready_*` sehingga 3 peringatan `auth_rls_initplan` hilang.
+- Menambahkan kolom `total_watch_minutes`, `watched_count`, `genre_counts`, dan `favorite_genre` di `public.user_stats` beserta RPC `get_my_profile_stats` dan `record_watched_genres`.
+- Menambahkan `claim_watch_migration(uid, wants_import)` (sekali seumur akun, otomatis `ready` bila sudah ada baris di Supabase) dan memperketat `import_watch_page`.
+- Menambahkan opsi `p_slim: true` pada `save_watch_checkpoint`, `record_watch_minutes`, dan `record_nobar_activity` agar klien lama tetap kompatibel.
 
-Completion memakai ID playback yang sama dengan checkpoint. Hapus Riwayat menaikkan generasi akun; replay dari generasi sebelumnya diakui tanpa memulihkan riwayat. Jika playback dimulai tanpa generasi yang terkonfirmasi, aplikasi tidak bisa membuktikan bahwa kejadian sebelum sinkronisasi lebih baru dari clear yang sudah dilakukan perangkat lain.
+## Build Transisi Migrasi Firestore Lama
 
-## Anggaran Firestore sebelum menambah akun
+Hanya untuk proyek lama yang sebelumnya pernah memakai Cloud Firestore, build rilis transisi `v1.1.x` dengan tambahan flag:
 
-Fixture lokal `QTA-01` menjalankan satu bootstrap, 30 checkpoint, dan satu completion per mode. Kedua mode menghasilkan nol query koleksi dari checkpoint. Di akun legacy, fixture mencatat 7 pembacaan dokumen, 31 tulis baris tontonan, dan 31 pembaruan statistik. Di mode hybrid, tercatat 3 pembacaan dokumen, nol tulis baris tontonan di Firestore, dan 31 pembaruan statistik. Angka ini menghitung panggilan SDK fixture, tidak termasuk biaya listener, Rules, receipt, retry jaringan, atau pembacaan impor.
+```bash
+--dart-define=ENABLE_LEGACY_FIRESTORE_MIGRATION=true
+```
 
-Ukur pemakaian proyek di [Firestore Usage](https://firebase.google.com/docs/firestore/monitor-usage) sebelum dan selama pilot. Simpan jumlah read, write, dan delete per hari, jumlah akun yang diimpor, serta jumlah halaman yang dicoba ulang. Rekam jendela hari dan beban yang sebanding. Pisahkan lonjakan impor satu kali dari penggunaan harian profil dan statistik; angka dashboard bukan tagihan. Jangan tambah akun sebelum baseline dan pilot tersedia serta proyeksi puncak batch berikutnya masih di bawah anggaran proyek.
+Saat akun lama login pertama kali, aplikasi membaca `users/{uid}` dan tiga subkoleksi (`saved`, `watch_progress`, `watch_history`) melalui **HTTPS REST murni** (`FirestoreWatchArchive` tanpa SDK `cloud_firestore`). Error `404` diperlakukan sebagai data kosong. Setelah 3 koleksi selesai diimpor, `watch_migrations.status` berubah menjadi `ready`, `total_watch_minutes` dan `watched_count` di-backfill otomatis, dan `genreCounts` ikut di-seed.
 
-## Rollback
+## Diet Egress & Backup Lokal
 
-Rollback APK memakai build yang mendukung routing yang sama. Biarkan Supabase tetap jadi sumber resmi. Menghapus define atau memasang build lama tidak memindahkan data kembali. Kalau perlu memindahkan data balik, hentikan dulu writer Supabase dengan `status = 'paused'` dan biarkan marker Firestore terpasang. Ekspor dan rekonsiliasi Supabase ke Firestore lewat pekerjaan admin yang terpisah, termasuk penghapusan. Selesaikan antrean completion Supabase yang relevan sebelum memindahkan sumber data; klien tidak mengirim ulang antrean Supabase ke Firestore. Verifikasi salinan sebelum melepas marker. Jangan melepas dua pengaman sekaligus atau menghapus state migrasi untuk mencoba ulang.
+- Auto-checkpoint ke Supabase berjalan tiap **120 detik** (`p_slim: true`, `~74 B` compact JSON) dan langsung `force: true` pada pause, seek (debounce `1,2 dtk`), PiP, ganti kualitas, ganti episode, selesai episode, dan dispose.
+- Backup posisi tonton lokal (`LocalWatchBackup` di `SharedPreferences` per UID) disimpan tiap **15 detik** tanpa trafik jaringan, otomatis dipakai saat resume jika lebih baru dari posisi server (`< 85%`), dan dihapus saat episode selesai.
+- Tick menit `record_watch_minutes` dan `record_nobar_activity` mengirim `p_slim: true` (`~272 B`) dan digabung lewat `StreakState.mergeSlimTick`.
+- Leaderboard disimpan dalam cache in-memory selama **5 menit** per akun (pull-to-refresh melewati cache).
 
-Regresi database: [ordering dan completion](../supabase/tests/watch_ordering.sql), [cutover dan retry](../supabase/tests/watch_cutover.sql), [revisi playback](../supabase/tests/watch_playback.sql), dan [hapus riwayat](../supabase/tests/watch_history_clear.sql). Jalankan pada database disposable dengan akun uji, bukan production.
+## Penguncian `firestore.rules` (Tahap 4B)
+
+Untuk proyek lama yang masih memiliki database Firestore, biarkan aturan sekarang selama rollout awal `v1.1.x`. Setelah mayoritas user aktif sudah upgrade, perketat `firestore.rules` menjadi read-only (`write: if false`), lalu deny-all (`read, write: if false`) di `v1.2.0` bersamaan dengan penghapusan `firestore_watch_archive.dart` dan `import_watch_page`.

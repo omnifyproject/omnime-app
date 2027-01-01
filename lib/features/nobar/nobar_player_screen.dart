@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/auth/auth_service.dart';
+import '../../../core/data/streak_repository.dart';
 import '../../../core/models/anime_detail_models.dart';
 import '../../../core/services/device_controls_service.dart';
 import '../../../core/theme/omnime_colors.dart';
@@ -22,6 +23,8 @@ import '../player/widgets/player_episode_cards.dart';
 import '../player/widgets/player_overlays.dart';
 import '../player/widgets/player_stage_controls.dart';
 import '../player/widgets/player_stage_huds.dart';
+import '../streak/models/streak_models.dart';
+import '../streak/providers/streak_providers.dart';
 import 'models/nobar_models.dart';
 import 'services/nobar_playback.dart';
 import 'services/nobar_socket_client.dart';
@@ -118,6 +121,51 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
   Duration _duration = const Duration(minutes: 24);
   final ValueNotifier<int> _clockTick = ValueNotifier<int>(0);
   int _lastTickEmitMs = 0;
+  late final StreakMinuteTracker _nobarStreakTracker =
+      widget.args.adoptedTracker is StreakMinuteTracker
+      ? widget.args.adoptedTracker! as StreakMinuteTracker
+      : StreakMinuteTracker();
+  StreakRepository? _cachedStreakRepo;
+  String? _cachedUid;
+  String? _cachedRoomCode;
+  bool? _cachedIsHostRoom;
+  Future<StreakState> Function(String uid, int deltaMinutes)?
+      _cachedSendNobarMinutes;
+  void Function(StreakState updated)? _cachedOnNobarStreakUpdate;
+
+  void _syncNobarStreakCallbacks() {
+    final streakRepo = ref.read(streakRepositoryProvider);
+    final currentUid =
+        ref.read(authStateProvider).value?.uid ??
+        ref.read(authServiceProvider).currentUser?.uid;
+    final roomCode = widget.args.roomCode;
+    final isHostRoom = _playback.isHost;
+    if (identical(_cachedStreakRepo, streakRepo) &&
+        _cachedUid == currentUid &&
+        _cachedRoomCode == roomCode &&
+        _cachedIsHostRoom == isHostRoom &&
+        _cachedSendNobarMinutes != null) {
+      return;
+    }
+    final streakNotifier = ref.read(myStreakProvider.notifier);
+    _cachedStreakRepo = streakRepo;
+    _cachedUid = currentUid;
+    _cachedRoomCode = roomCode;
+    _cachedIsHostRoom = isHostRoom;
+    _cachedSendNobarMinutes = (uid, delta) => streakRepo.recordNobarActivity(
+      uid: uid,
+      deltaMinutes: delta,
+      roomCode: roomCode,
+      isHost: _playback.isHost,
+    );
+    _cachedOnNobarStreakUpdate = (updated) {
+      try {
+        streakNotifier.applyServerState(updated);
+      } on StateError {
+        // Ignore late async responses after the provider container disposes.
+      }
+    };
+  }
 
   VideoPlayerController? _videoController;
   EpisodeStreamData? get _streamData => _playback.stream;
@@ -147,11 +195,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
       _playback = adopted;
       _playback.socket.ensureConnected();
     } else {
-      Future<void>.microtask(() {
-        if (mounted && !_handedOffToPip) {
-          ref.read(floatingPipProvider.notifier).closePip();
-        }
-      });
       final args = widget.args;
       final container = ProviderScope.containerOf(context, listen: false);
       _playback = NobarPlayback(
@@ -166,8 +209,12 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
         hostName: args.hostName,
         loadStream: (episode) => _resolveStream(container, args, episode),
       );
-      _playback.socket.connect();
-      _playback.reload();
+      Future<void>.microtask(() {
+        if (!mounted || _handedOffToPip) return;
+        ref.read(floatingPipProvider.notifier).closePip();
+        _playback.socket.connect();
+        _playback.reload();
+      });
     }
     if (!_playback.isHost) _activeTab = _NobarTab.participants;
     _playback.onEvent = _handleSocketEvent;
@@ -270,6 +317,7 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
           : widget.args.viewerCount,
     );
 
+    _syncNobarStreakCallbacks();
     ref.read(floatingPipProvider.notifier).enterPip(
           FloatingPipSession(
             animeId: widget.args.animeId,
@@ -286,6 +334,8 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
             nobarArgs: preservedNobarArgs,
           ),
           nobar: _playback,
+          nobarTracker: _nobarStreakTracker,
+          nobarSendBatch: _cachedSendNobarMinutes,
         );
 
     if (mounted) {
@@ -617,6 +667,31 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
       _lastTickEmitMs = nowMs;
       _clockTick.value += 1;
     }
+
+    final streakRepo = _cachedStreakRepo;
+    final activeUid = _cachedUid;
+    final sendBatch = _cachedSendNobarMinutes;
+    if (mounted &&
+        streakRepo != null &&
+        activeUid != null &&
+        activeUid.isNotEmpty &&
+        sendBatch != null) {
+      final streakNotifier = ref.read(myStreakProvider.notifier);
+      final missionsNotifier = ref.read(myMissionsProvider.notifier);
+      _nobarStreakTracker.recordPlaybackTick(
+        isPlaying: val.isPlaying,
+        isBuffering: nowBuffering,
+        repo: streakRepo,
+        uid: activeUid,
+        sendBatch: sendBatch,
+        onUpdate: (updated) => handleStreakTickUpdate(
+          context,
+          streakNotifier: streakNotifier,
+          missionsNotifier: missionsNotifier,
+          updated: updated,
+        ),
+      );
+    }
   }
 
   void _reportStatusIfChanged({required bool buffering}) {
@@ -706,6 +781,20 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
     _typingRemoteClearTimer?.cancel();
     _typingLocalStopTimer?.cancel();
     if (!_handedOffToPip) {
+      final streakRepo = _cachedStreakRepo;
+      final sendBatch = _cachedSendNobarMinutes;
+      if (streakRepo != null && sendBatch != null) {
+        unawaited(
+          _nobarStreakTracker.flush(
+            repo: streakRepo,
+            uid: _cachedUid,
+            roundHalfMinute: true,
+            force: true,
+            sendBatch: sendBatch,
+            onUpdate: _cachedOnNobarStreakUpdate,
+          ),
+        );
+      }
       _detachPlayback();
       _playback.dispose();
     }
@@ -910,14 +999,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
               ],
-              if (_isScreenLocked)
-                Positioned.fill(
-                  child: PlayerScreenLockOverlay(
-                    showPrompt: _showUnlockPrompt,
-                    onTapStage: _onTapLockedStage,
-                    onUnlock: _toggleScreenLock,
-                  ),
-                ),
             ],
           ),
         );
@@ -1058,14 +1139,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ],
               ),
-              if (_isScreenLocked)
-                Positioned.fill(
-                  child: PlayerScreenLockOverlay(
-                    showPrompt: _showUnlockPrompt,
-                    onTapStage: _onTapLockedStage,
-                    onUnlock: _toggleScreenLock,
-                  ),
-                ),
             ],
           ),
         );
@@ -1253,6 +1326,7 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _syncNobarStreakCallbacks();
     final topInset = MediaQuery.of(context).padding.top;
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 80;
@@ -1862,7 +1936,7 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   alignment: Alignment.topCenter,
                   children: <Widget>[
                     ...previousChildren,
-                    if (currentChild != null) currentChild,
+                    ?currentChild,
                   ],
                 );
               },

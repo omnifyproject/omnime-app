@@ -62,6 +62,12 @@ class WatchStatsService {
     return _syncedFirestoreAnimeIds.add((uid, cleanId));
   }
 
+  static void unmarkAnimeGenreSynced(String animeId, {required String uid}) {
+    final cleanId = animeId.trim();
+    if (uid.trim().isEmpty || cleanId.isEmpty) return;
+    _syncedFirestoreAnimeIds.remove((uid, cleanId));
+  }
+
   static Future<Map<String, int>> readLocalGenreCounts(String uid) async {
     if (uid.trim().isEmpty) return const {};
     try {
@@ -185,3 +191,119 @@ final localGenreCountsProvider = FutureProvider.autoDispose
       ref.onDispose(subscription.cancel);
       return WatchStatsService.readLocalGenreCounts(uid);
     });
+
+/// Lightweight on-device playback position backup written every 15s (zero network)
+/// so force-closes resume reliably between 120s Supabase checkpoints.
+class LocalWatchBackup {
+  const LocalWatchBackup({
+    required this.episode,
+    required this.positionSeconds,
+    required this.durationSeconds,
+    required this.updatedAtMs,
+  });
+
+  final int episode;
+  final int positionSeconds;
+  final int durationSeconds;
+  final int updatedAtMs;
+
+  static const int _maxBackupAgeMs = 30 * 24 * 60 * 60 * 1000;
+
+  static String _safeAnimeKey(String animeId) =>
+      animeId.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+
+  static String _keyPrefixFor(String uid) =>
+      'omnime_wp_bak_v1_${base64Url.encode(utf8.encode(uid.trim()))}:';
+
+  static String _keyFor(String uid, String animeId) =>
+      '${_keyPrefixFor(uid)}${_safeAnimeKey(animeId)}';
+
+  static Future<LocalWatchBackup?> read(String uid, String animeId) async {
+    if (uid.trim().isEmpty || animeId.trim().isEmpty) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _keyFor(uid, animeId);
+      final raw = prefs.getString(key);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final ep = (decoded['ep'] as num?)?.toInt();
+      final pos = (decoded['pos'] as num?)?.toInt();
+      final dur = (decoded['dur'] as num?)?.toInt() ?? 0;
+      final ts = (decoded['ts'] as num?)?.toInt() ?? 0;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (ts <= 0 || nowMs - ts > _maxBackupAgeMs) {
+        await prefs.remove(key);
+        return null;
+      }
+      if (ep == null || pos == null || pos < 5) return null;
+      return LocalWatchBackup(
+        episode: ep,
+        positionSeconds: pos,
+        durationSeconds: dur,
+        updatedAtMs: ts,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> save({
+    required String uid,
+    required String animeId,
+    required int episode,
+    required int positionSeconds,
+    required int durationSeconds,
+  }) async {
+    if (uid.trim().isEmpty || animeId.trim().isEmpty || positionSeconds < 5) {
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _keyFor(uid, animeId),
+        jsonEncode({
+          'ep': episode,
+          'pos': positionSeconds,
+          'dur': durationSeconds,
+          'ts': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> clear(
+    String uid,
+    String animeId, {
+    int? expectedEpisode,
+  }) async {
+    if (uid.trim().isEmpty || animeId.trim().isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _keyFor(uid, animeId);
+      if (expectedEpisode != null) {
+        final raw = prefs.getString(key);
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map &&
+              (decoded['ep'] as num?)?.toInt() != expectedEpisode) {
+            return;
+          }
+        }
+      }
+      await prefs.remove(key);
+    } catch (_) {}
+  }
+
+  static Future<void> clearAllForUid(String uid) async {
+    if (uid.trim().isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = _keyPrefixFor(uid);
+      final keys = prefs.getKeys().where((k) => k.startsWith(prefix)).toList();
+      for (final key in keys) {
+        await prefs.remove(key);
+      }
+    } catch (_) {}
+  }
+}

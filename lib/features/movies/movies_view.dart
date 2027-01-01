@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -16,6 +18,7 @@ import '../../core/widgets/omnime_toast.dart';
 import '../detail/anime_detail_screen.dart';
 import '../detail/providers/anime_detail_provider.dart';
 import '../profile/providers/profile_providers.dart';
+import '../streak/providers/streak_providers.dart';
 import 'providers/movies_providers.dart';
 
 /// Anime movies catalog screen backed by `GET /anime/movies` pagination,
@@ -848,6 +851,11 @@ class _CinemaSpotlightCard extends ConsumerWidget {
                                     ? OmnimeToastTone.success
                                     : OmnimeToastTone.info,
                               );
+                              if (saved) {
+                                unawaited(
+                                  refreshAndNotifyMissions(context, ref),
+                                );
+                              }
                             }
                           } catch (_) {
                             if (context.mounted) {
@@ -855,7 +863,7 @@ class _CinemaSpotlightCard extends ConsumerWidget {
                                 context,
                                 message: 'Gagal menyimpan anime',
                                 subtitle:
-                                    'Pastikan Cloud Firestore & rules sudah aktif di Firebase.',
+                                    'Periksa koneksi internet lalu coba lagi.',
                                 icon: LucideIcons.circle_alert,
                                 tone: OmnimeToastTone.error,
                               );

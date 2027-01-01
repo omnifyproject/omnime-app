@@ -251,11 +251,14 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   Timer? _resolutionToastTimer;
   Timer? _lockPromptTimer;
   Timer? _bufferStallTimer;
+  Timer? _seekPersistTimer;
   final Set<String> _failedMirrorIds = <String>{};
   bool _autoSwitchingMirror = false;
   double _dragToPipOffset = 0.0;
   bool _isDraggingToPip = false;
   int _lastSyncedSecond = -999;
+  int _lastLocalBackupSecond = -999;
+  bool _userSeeked = false;
   DateTime? _lastWatchTickAt;
   int _pendingWatchedSeconds = 0;
   int _videoSurfaceVersion = 0;
@@ -311,6 +314,8 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
       _isPlaying = adopted.value.isPlaying;
       _isBuffering = adopted.value.isBuffering;
       adopted.addListener(_onVideoControllerTick);
+    } else {
+      unawaited(_restoreNewerLocalBackup());
     }
 
     DeviceControlsService.inSystemPipMode.addListener(_handleSystemPipChange);
@@ -410,10 +415,11 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     _gestureHudTimer?.cancel();
     _doubleTapTimer?.cancel();
     _bufferStallTimer?.cancel();
+    _seekPersistTimer?.cancel();
     _pullOffset.dispose();
     _playbackClockTick.dispose();
     _episodeStripController.dispose();
-    _persistProgressToFirestore(force: true, fromDispose: true);
+    _persistWatchProgress(force: true, fromDispose: true);
     if (!_handedOffToPip && _cachedStreakRepo != null) {
       unawaited(
         _session.streakTracker.flush(
@@ -542,7 +548,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   Widget build(BuildContext context) {
     ref.watch(appSettingsProvider);
     ref.listen<bool>(isNetworkSecurityBlockedProvider, (prev, blocked) {
-      if (blocked) {
+      if (blocked && !_playingOfflineFile) {
         final vc = _videoController;
         if (vc != null && vc.value.isPlaying) {
           unawaited(vc.pause());

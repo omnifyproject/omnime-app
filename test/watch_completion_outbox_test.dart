@@ -20,6 +20,16 @@ void main() {
         ..interceptors.add(
           InterceptorsWrapper(
             onRequest: (req, handler) {
+              if (req.uri.path.endsWith('/rpc/watch_migration_state')) {
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: req,
+                    statusCode: 200,
+                    data: {'status': 'ready', 'cursors': {}, 'finished': []},
+                  ),
+                );
+                return;
+              }
               expect(req.uri.path, '/rest/v1/rpc/complete_watch_episode');
               final payload = req.data as Map;
               expect(payload['p_uid'], 'viewer');
@@ -85,6 +95,8 @@ void main() {
             onRequest: (request, result) async {
               final Map data;
               switch (request.uri.path.split('/').last) {
+                case 'watch_migration_state':
+                  data = {'status': 'ready', 'cursors': {}, 'finished': []};
                 case 'watch_playback_state':
                   data = {'revision': 4, 'history_generation': 3};
                 case 'save_watch_checkpoint':

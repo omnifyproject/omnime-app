@@ -113,10 +113,6 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
     try {
       await Future.wait<void>([
         repo
-            .ensureUserDocument(user)
-            .timeout(const Duration(seconds: 8))
-            .catchError((_) {}),
-        repo
             .flushPendingCompletions(uid)
             .timeout(const Duration(seconds: 4))
             .catchError((_) {}),
@@ -172,17 +168,9 @@ final _profileUidProvider = Provider<String?>((ref) {
   return ref.watch(profileUserProvider)?.uid;
 });
 
-/// Ensures the user's Firestore profile document exists whenever a Google session is active.
-final userProfileBootstrapProvider = FutureProvider<void>((ref) async {
-  final user = ref.watch(profileUserProvider);
-  if (user == null) return;
-  await ref.read(userProfileRepositoryProvider).ensureUserDocument(user);
-});
-
 final userProfileStatsProvider = StreamProvider<UserProfileStats?>((ref) {
   final uid = ref.watch(_profileUidProvider);
   if (uid == null) return Stream<UserProfileStats?>.value(null);
-  ref.watch(userProfileBootstrapProvider);
   return ref.watch(userProfileRepositoryProvider).watchUserStats(uid);
 });
 

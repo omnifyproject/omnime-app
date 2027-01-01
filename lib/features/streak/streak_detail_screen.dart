@@ -10,11 +10,15 @@ import '../../core/widgets/liquid_glass.dart';
 import '../../core/widgets/omnime_shimmer.dart';
 import '../../core/widgets/omnime_toast.dart';
 import '../profile/public_profile_screen.dart';
+import 'models/mission_models.dart';
 import 'models/streak_models.dart';
 import 'providers/streak_providers.dart';
 import 'widgets/community.dart';
+import 'widgets/missions_panel.dart';
 import 'widgets/streak_flame.dart';
 import 'widgets/streak_ignition_overlay.dart';
+
+enum _StreakSection { leaderboard, missions }
 
 class StreakDetailScreen extends ConsumerStatefulWidget {
   const StreakDetailScreen({super.key});
@@ -23,9 +27,42 @@ class StreakDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
+  _StreakSection section = _StreakSection.leaderboard;
   LeaderboardMetric metric = LeaderboardMetric.streak;
+  final GlobalKey _sectionAnchorKey = GlobalKey();
   String? _checkedLitDayKey;
   bool _restoring = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notifyCompletedMissionsIfFresh(ref.read(activeMissionsProvider));
+    });
+  }
+
+  void _notifyCompletedMissionsIfFresh(MissionsSnapshot snap) {
+    if (snap.isMockData || snap.completedNow.isEmpty || !mounted) return;
+    final fresh = ref
+        .read(myMissionsProvider.notifier)
+        .claimNotices(snap.completedNow);
+    notifyCompletedMissions(context, fresh);
+  }
+
+  void _openMissionsSection() {
+    HapticFeedback.selectionClick();
+    setState(() => section = _StreakSection.missions);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _sectionAnchorKey.currentContext;
+      if (ctx != null && mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: pace(context),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
 
   Future<void> _restore(StreakState s) async {
     if (_restoring || !s.canRestore) return;
@@ -239,7 +276,19 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
       });
     }
     final boardAsync = ref.watch(leaderboardProvider(metric)).unwrapPrevious();
-    final snapshot = boardAsync.valueOrNull;
+    final rawSnap = boardAsync.valueOrNull;
+    final snapshot =
+        rawSnap != null &&
+            (s.isMockData
+                ? rawSnap.isMockData
+                : (!rawSnap.isMockData && rawSnap.viewerUid == s.userId))
+        ? rawSnap
+        : null;
+    ref.listen<MissionsSnapshot>(
+      activeMissionsProvider,
+      (_, next) => _notifyCompletedMissionsIfFresh(next),
+    );
+    final missions = ref.watch(activeMissionsProvider);
     final motion = !MediaQuery.disableAnimationsOf(context);
     final lit = s.isLitToday;
     return CommunityPage(
@@ -249,8 +298,16 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
       onRefresh: s.isMockData
           ? null
           : () async {
+              ref
+                  .read(streakRepositoryProvider)
+                  .invalidateLeaderboardCache(s.userId);
+              final otherMetric = metric == LeaderboardMetric.streak
+                  ? LeaderboardMetric.level
+                  : LeaderboardMetric.streak;
+              ref.invalidate(leaderboardProvider(otherMetric));
               await Future.wait<void>([
                 ref.read(myStreakProvider.notifier).refresh(),
+                ref.read(myMissionsProvider.notifier).refresh(),
                 ref
                     .refresh(leaderboardProvider(metric).future)
                     .then<void>((_) {}, onError: (Object _) {}),
@@ -288,10 +345,14 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                     ),
                   ),
                   Semantics(
-                    button: !lit,
-                    label: lit ? 'Api menyala' : 'Nyalakan api demo',
+                    button: s.isMockData && !lit,
+                    label: lit
+                        ? 'Api menyala'
+                        : (s.isMockData
+                              ? 'Nyalakan api demo'
+                              : 'Api belum menyala'),
                     child: GestureDetector(
-                      onTap: lit ? null : () => ignite(s),
+                      onTap: (s.isMockData && !lit) ? () => ignite(s) : null,
                       child: StreakFlame(
                         isLit: lit,
                         size: (MediaQuery.sizeOf(context).width * .41).clamp(
@@ -337,6 +398,8 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                                       ? 'Tercapai'
                                       : d.status == StreakDayStatus.freeze
                                       ? 'Dipulihkan'
+                                      : d.status == StreakDayStatus.missed
+                                      ? 'Terlewat'
                                       : _today(d)
                                       ? 'Hari ini'
                                       : 'Belum tiba',
@@ -484,115 +547,278 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
             ],
           ),
           const SizedBox(height: 20),
-          _Targets(s),
-          const SizedBox(height: 30),
-          Row(
-            children: [
-              Expanded(child: Text('Leaderboard', style: ink(22))),
-              if (snapshot?.isMockData == true)
-                Text('Demo', style: ink(12, OmnimeColors.textSubtle)),
-            ],
+          _Targets(
+            s,
+            dailyMissionsDone: missions.dailyDone,
+            dailyMissionsTotal: missions.dailyTotal,
+            onOpenMissions: _openMissionsSection,
           ),
-          const SizedBox(height: 12),
-          Material(
-            color: OmnimeColors.surfaceCard,
-            shape: const StadiumBorder(
-              side: BorderSide(color: OmnimeColors.borderMedium),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Stack(
+          const SizedBox(height: 30),
+          KeyedSubtree(
+            key: _sectionAnchorKey,
+            child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
                 children: [
-                  Positioned.fill(
-                    child: AnimatedAlign(
-                      duration: pace(context),
-                      curve: Curves.easeOutCubic,
-                      alignment: metric == LeaderboardMetric.streak
-                          ? Alignment.centerLeft
-                          : Alignment.centerRight,
-                      child: const FractionallySizedBox(
-                        widthFactor: .5,
-                        heightFactor: 1,
-                        child: DecoratedBox(
-                          decoration: ShapeDecoration(
-                            color: OmnimeColors.primaryBlue,
-                            shape: StadiumBorder(),
-                          ),
-                        ),
-                      ),
+                  AnimatedSwitcher(
+                    duration: pace(context),
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: child,
+                    ),
+                    child: Text(
+                      section == _StreakSection.leaderboard
+                          ? 'Leaderboard'
+                          : 'Misi',
+                      key: ValueKey(section),
+                      style: ink(22),
                     ),
                   ),
-                  Row(
-                    children: [
-                      for (final option in LeaderboardMetric.values)
-                        Expanded(
-                          child: Semantics(
-                            selected: option == metric,
-                            child: TextButton(
-                              onPressed: () => setState(() => metric = option),
-                              child: Text(
-                                option == LeaderboardMetric.streak
-                                    ? 'Streak'
-                                    : 'Level',
-                                style: ink(
-                                  14,
-                                  option == metric ? Colors.white : muted,
+                  if ((section == _StreakSection.leaderboard &&
+                          snapshot?.isMockData == true) ||
+                      (section == _StreakSection.missions &&
+                          missions.isMockData))
+                    Text('Demo', style: ink(12, OmnimeColors.textSubtle)),
+                ],
+              ),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Material(
+                  color: OmnimeColors.surfaceCard,
+                  shape: const StadiumBorder(
+                    side: BorderSide(color: OmnimeColors.borderMedium),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: IntrinsicWidth(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: AnimatedAlign(
+                              duration: pace(context),
+                              curve: Curves.easeOutCubic,
+                              alignment: section == _StreakSection.leaderboard
+                                  ? Alignment.centerLeft
+                                  : Alignment.centerRight,
+                              child: const FractionallySizedBox(
+                                widthFactor: .5,
+                                heightFactor: 1,
+                                child: DecoratedBox(
+                                  decoration: ShapeDecoration(
+                                    color: OmnimeColors.primaryBlue,
+                                    shape: StadiumBorder(),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final option in _StreakSection.values)
+                                Expanded(
+                                  child: Semantics(
+                                    selected: section == option,
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: section == option
+                                            ? Colors.white
+                                            : muted,
+                                        minimumSize: const Size(0, 34),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        shape: const StadiumBorder(),
+                                      ),
+                                      onPressed: () {
+                                        if (section == option) return;
+                                        HapticFeedback.selectionClick();
+                                        setState(() => section = option);
+                                      },
+                                      child: AnimatedDefaultTextStyle(
+                                        duration: pace(context),
+                                        style: ink(
+                                          12.5,
+                                          section == option
+                                              ? Colors.white
+                                              : muted,
+                                          FontWeight.w700,
+                                        ),
+                                        child: Text(
+                                          option == _StreakSection.leaderboard
+                                              ? 'Peringkat'
+                                              : 'Misi',
+                                          maxLines: 1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ],
+                ),
               ),
+            ],
             ),
           ),
           const SizedBox(height: 12),
           AnimatedSwitcher(
             duration: pace(context),
-            child: snapshot == null
-                ? (boardAsync.hasError
-                      ? Padding(
-                          key: ValueKey('err-$metric'),
-                          padding: const EdgeInsets.symmetric(vertical: 20),
-                          child: Text(
-                            'Gagal memuat leaderboard. Tarik ke bawah untuk coba lagi.',
-                            style: ink(13, muted, FontWeight.w400),
-                            textAlign: TextAlign.center,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (currentChild, previousChildren) => Stack(
+              alignment: Alignment.topCenter,
+              children: [...previousChildren, ?currentChild],
+            ),
+            transitionBuilder: (child, anim) {
+              final isMissions =
+                  child.key == const ValueKey(_StreakSection.missions);
+              final offsetBegin = Offset(isMissions ? 0.05 : -0.05, 0);
+              return FadeTransition(
+                opacity: anim,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: offsetBegin,
+                    end: Offset.zero,
+                  ).animate(anim),
+                  child: child,
+                ),
+              );
+            },
+            child: section == _StreakSection.missions
+                  ? MissionsPanel(
+                      key: const ValueKey(_StreakSection.missions),
+                      snapshot: missions,
+                    )
+                  : Column(
+                      key: const ValueKey(_StreakSection.leaderboard),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Material(
+                          color: OmnimeColors.surfaceCard,
+                          shape: const StadiumBorder(
+                            side: BorderSide(color: OmnimeColors.borderMedium),
                           ),
-                        )
-                      : OmnimeShimmerScope(
-                          key: ValueKey('loading-$metric'),
-                          child: const Column(
-                            children: [
-                              OmnimeShimmerSurface(
-                                borderRadius: BorderRadius.all(
-                                  Radius.circular(22),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: AnimatedAlign(
+                                    duration: pace(context),
+                                    curve: Curves.easeOutCubic,
+                                    alignment:
+                                        metric == LeaderboardMetric.streak
+                                        ? Alignment.centerLeft
+                                        : Alignment.centerRight,
+                                    child: const FractionallySizedBox(
+                                      widthFactor: .5,
+                                      heightFactor: 1,
+                                      child: DecoratedBox(
+                                        decoration: ShapeDecoration(
+                                          color: OmnimeColors.primaryBlue,
+                                          shape: StadiumBorder(),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                child: SizedBox(
-                                  width: double.infinity,
-                                  height: 180,
+                                Row(
+                                  children: [
+                                    for (final option
+                                        in LeaderboardMetric.values)
+                                      Expanded(
+                                        child: Semantics(
+                                          selected: option == metric,
+                                          child: TextButton(
+                                            onPressed: () =>
+                                                setState(() => metric = option),
+                                            child: Text(
+                                              option == LeaderboardMetric.streak
+                                                  ? 'Streak'
+                                                  : 'Level',
+                                              style: ink(
+                                                14,
+                                                option == metric
+                                                    ? Colors.white
+                                                    : muted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                              ),
-                              SizedBox(height: 12),
-                              OmnimeShimmerSurface(
-                                borderRadius: BorderRadius.all(
-                                  Radius.circular(18),
-                                ),
-                                child: SizedBox(
-                                  width: double.infinity,
-                                  height: 64,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ))
-                : _Ranking(
-                    key: ValueKey(metric),
-                    snapshot: snapshot,
-                    byDays: metric == LeaderboardMetric.streak,
-                  ),
+                        ),
+                        const SizedBox(height: 12),
+                        AnimatedSwitcher(
+                          duration: pace(context),
+                          child: snapshot == null
+                              ? (boardAsync.hasError
+                                    ? Padding(
+                                        key: ValueKey('err-$metric'),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 20,
+                                        ),
+                                        child: Text(
+                                          'Gagal memuat leaderboard. Tarik ke bawah untuk coba lagi.',
+                                          style: ink(
+                                            13,
+                                            muted,
+                                            FontWeight.w400,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      )
+                                    : OmnimeShimmerScope(
+                                        key: ValueKey('loading-$metric'),
+                                        child: const Column(
+                                          children: [
+                                            OmnimeShimmerSurface(
+                                              borderRadius: BorderRadius.all(
+                                                Radius.circular(22),
+                                              ),
+                                              child: SizedBox(
+                                                width: double.infinity,
+                                                height: 180,
+                                              ),
+                                            ),
+                                            SizedBox(height: 12),
+                                            OmnimeShimmerSurface(
+                                              borderRadius: BorderRadius.all(
+                                                Radius.circular(18),
+                                              ),
+                                              child: SizedBox(
+                                                width: double.infinity,
+                                                height: 64,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ))
+                              : _Ranking(
+                                  key: ValueKey(metric),
+                                  snapshot: snapshot,
+                                  byDays: metric == LeaderboardMetric.streak,
+                                ),
+                        ),
+                      ],
+                    ),
           ),
         ],
       ),
@@ -601,8 +827,16 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
 }
 
 class _Targets extends StatefulWidget {
-  const _Targets(this.s);
+  const _Targets(
+    this.s, {
+    required this.dailyMissionsDone,
+    required this.dailyMissionsTotal,
+    required this.onOpenMissions,
+  });
   final StreakState s;
+  final int dailyMissionsDone;
+  final int dailyMissionsTotal;
+  final VoidCallback onOpenMissions;
   @override
   State<_Targets> createState() => _TargetsState();
 }
@@ -613,6 +847,9 @@ class _TargetsState extends State<_Targets> {
   Widget build(BuildContext context) {
     final s = widget.s;
     final next = s.milestones.where((m) => !m.unlocked).firstOrNull;
+    final missionTitle = widget.dailyMissionsTotal > 0
+        ? 'Misi hari ini · ${widget.dailyMissionsDone}/${widget.dailyMissionsTotal} selesai'
+        : 'Misi harian & mingguan';
     return Material(
       color: OmnimeColors.surfaceCard,
       clipBehavior: Clip.antiAlias,
@@ -623,6 +860,33 @@ class _TargetsState extends State<_Targets> {
       child: Column(
         children: [
           Padding(padding: const EdgeInsets.all(20), child: XpProgress(s)),
+          const Divider(height: 1, color: OmnimeColors.borderMedium),
+          InkWell(
+            onTap: widget.onOpenMissions,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.trophy, size: 18, color: ice),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(missionTitle, style: ink(14.5)),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Lihat semua misi',
+                          style: ink(12.5, ice, FontWeight.w500),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(LucideIcons.chevron_right, size: 18, color: muted),
+                ],
+              ),
+            ),
+          ),
           const Divider(height: 1, color: OmnimeColors.borderMedium),
           ExpansionTile(
             onExpansionChanged: (v) => setState(() => open = v),

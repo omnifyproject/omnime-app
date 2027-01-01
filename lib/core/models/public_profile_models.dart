@@ -73,6 +73,8 @@ const String kDefaultBannerAsset = 'assets/images/collage/c_3.jpg';
 
 final RegExp _presetKeyRe = RegExp(r'^preset:([a-z0-9_]{1,40})$');
 
+final RegExp _controlCharRe = RegExp(r'[\x00-\x1f\x7f]');
+
 String? sanitizePublicHttpsUrl(
   String? raw, {
   int maxLen = 512,
@@ -80,10 +82,20 @@ String? sanitizePublicHttpsUrl(
 }) {
   final trimmed = raw?.trim();
   if (trimmed == null || trimmed.isEmpty) return null;
-  if (trimmed.length > maxLen || trimmed.contains(RegExp(r'\s'))) return null;
+  if (trimmed.length > maxLen ||
+      trimmed.contains(RegExp(r'\s')) ||
+      _controlCharRe.hasMatch(trimmed)) {
+    return null;
+  }
   if (!trimmed.startsWith('https://')) return null;
   final uri = Uri.tryParse(trimmed);
-  if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
+  if (uri == null ||
+      !uri.hasAuthority ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      (uri.hasPort && uri.port != 443)) {
+    return null;
+  }
   if (allowedHosts != null &&
       allowedHosts.isNotEmpty &&
       !allowedHosts.contains(uri.host.toLowerCase())) {
@@ -280,7 +292,7 @@ class PublicProfile {
       bannerRef: sanitizeBannerRef(row['banner_ref']?.toString()),
       bannerBlocked: row['banner_blocked'] == true,
       bio: _clampText((row['bio'] ?? '').toString(), 160),
-      isPublic: row['is_public'] != false,
+      isPublic: row['is_public'] == true,
       favoritePicks: picks,
       updatedAt: rawUpdated is String ? DateTime.tryParse(rawUpdated) : null,
     );
@@ -289,6 +301,7 @@ class PublicProfile {
 
 String _clampText(String raw, int maxLen) {
   final trimmed = raw.trim();
-  if (trimmed.length <= maxLen) return trimmed;
-  return trimmed.substring(0, maxLen);
+  final runes = trimmed.runes;
+  if (runes.length <= maxLen) return trimmed;
+  return String.fromCharCodes(runes.take(maxLen));
 }

@@ -22,7 +22,7 @@
 
 ---
 
-Omnime adalah sisi klien (tampilan Android) yang mengambil katalog, pencarian, jadwal tayang, dan tautan stream langsung dari backend Omnify Anime API. Repository ini hanya berisi kode Flutter, shader GLSL, kode native Android (Kotlin), serta aturan keamanan Firestore (`firestore.rules`), dan tidak menyimpan maupun mendistribusikan berkas video apa pun.
+Omnime adalah sisi klien (tampilan Android) yang mengambil katalog, pencarian, jadwal tayang, dan tautan stream langsung dari backend Omnify Anime API. Repository ini berisi kode Flutter, shader GLSL, kode native Android (Kotlin), skema SQL Supabase (`supabase/schema_all.sql`), serta template opsional Cloudflare R2 Media Worker (`workers/media-worker/`), dan tidak menyimpan maupun mendistribusikan berkas video apa pun.
 
 ## Tampilan
 
@@ -46,21 +46,22 @@ Omnime adalah sisi klien (tampilan Android) yang mengambil katalog, pencarian, j
 | Pencarian & Filter | Saran judul instan saat mengetik, filter status (`Ongoing`, `Completed`, `Donghua`, `Movie`), filter genre, dan pengurutan katalog dengan skeleton loading plus pull-to-refresh. |
 | Pemutar Video | Pilihan resolusi streaming, pergantian mirror server otomatis saat gagal/buffer macet, fallback WebView embed yang dibatasi ke host tepercaya, skip OP/ED dari API, auto-next episode, gestur kecerahan/volume, ketuk 2x seek, serta Mode Popup / Android PiP. |
 | Unduhan & Notifikasi | Notifikasi push realtime episode baru via Firebase Cloud Messaging (topic `omnime_releases`), pengingat jadwal tayang lokal (`AlarmManager`), inbox notifikasi dalam aplikasi, serta antrean unduhan offline dengan notifikasi progres Android Live Update. |
-| Akun & Sinkronisasi | Masuk dengan akun Google melalui Firebase Auth, lalu menyimpan daftar bookmark, progres tonton, dan riwayat per akun (`users/{uid}`) di Cloud Firestore dengan dukungan cache lokal. |
+| Akun & Sinkronisasi | Masuk dengan akun Google melalui Firebase Auth, lalu menyimpan bookmark, progres tonton, riwayat, profil publik, streak, level, dan misi di Supabase Postgres dengan cache lokal dan backup posisi tonton tiap 15 detik. |
 | Keamanan Jaringan | Memaksa koneksi soket langsung (`DIRECT`), memblokir trafik saat VPN atau proxy aktif di perangkat, dan menolak URL stream cleartext/alamat internal. |
 
 ## Cara kerja
 
 ```mermaid
 flowchart LR
-    A["Aplikasi Android (Flutter)"] -->|"1. Google Sign-In"| B["Firebase Auth"]
+    A["Aplikasi Android (Flutter)"] -->|"1. Google Sign-In"| B["Firebase Auth + FCM"]
     B -->|"ID Token (JWT)"| A
     A -->|"2. X-App-Id + Bearer JWT"| C["Omnify Anime API"]
     C -->|"Metadata & token stream sementara"| A
-    A <-->|"3. Bookmark & riwayat (users/uid)"| D["Cloud Firestore + firestore.rules"]
+    A <-->|"3. Bookmark, progres, riwayat, profil, streak, misi"| D["Supabase Postgres"]
+    A -.->|"4. Avatar/banner WebP (opsional)"| E["Cloudflare R2 Media Worker"]
 ```
 
-Setiap permintaan dari aplikasi ke backend mengirim dua header: `X-App-Id` sebagai pengenal klien aplikasi dan `Authorization: Bearer <Firebase ID token>` sebagai identitas akun pengguna. Tautan video dari server memakai token bertanda tangan dengan masa berlaku singkat agar URL sumber asli tidak terekspos secara permanen.
+Setiap permintaan dari aplikasi ke backend mengirim dua header: `X-App-Id` sebagai pengenal klien aplikasi dan `Authorization: Bearer <Firebase ID token>` sebagai identitas akun pengguna. Firebase hanya dipakai untuk autentikasi dan push notification FCM, sementara seluruh data baca/tulis aplikasi disimpan di Supabase Postgres. Tautan video dari server memakai token bertanda tangan dengan masa berlaku singkat agar URL sumber asli tidak terekspos secara permanen.
 
 ## Struktur proyek
 
@@ -72,11 +73,14 @@ Setiap permintaan dari aplikasi ke backend mengirim dua header: `X-App-Id` sebag
 │   ├── fcm-notifier/          # Template skrip & GitHub Actions cron untuk push FCM realtime (untuk fork)
 │   └── screenshots/           # Tangkapan layar UI untuk dokumentasi
 ├── lib/
-│   ├── core/                  # Auth, app_config.dart, repository API/Firestore, network guard, theme, widget bersama
-│   └── features/              # Layar & provider per modul (home, detail, player, movies, donghua, schedule, search, downloads, profile, settings)
+│   ├── core/                  # Auth, app_config.dart, repository API/Supabase, network guard, theme, widget bersama
+│   └── features/              # Layar & provider per modul (home, detail, player, movies, donghua, schedule, search, downloads, profile, streak, nobar, settings)
 ├── shaders/                   # Shader GLSL Liquid Glass
+├── supabase/
+│   └── schema_all.sql         # Template skema Supabase 1-file (idempotent, tanpa hardcode project ID)
 ├── test/                      # Widget & unit test
-├── firestore.rules            # Aturan keamanan Firestore (isolasi per uid)
+├── workers/media-worker/      # Template Cloudflare R2 Media Worker opsional untuk avatar/banner kustom
+├── firestore.rules            # Arsip aturan Firestore lama (tidak diperlukan untuk instalasi baru)
 └── pubspec.yaml               # Dependensi Flutter & versi rilis
 ```
 
@@ -85,9 +89,10 @@ Setiap permintaan dari aplikasi ke backend mengirim dua header: `X-App-Id` sebag
 - Flutter SDK `^3.12.0` (sudah termasuk Dart SDK)
 - Android Studio dan Android SDK (`compileSdk 36`, `minSdk 24`, Android SDK Command-line Tools, serta `adb` Platform Tools)
 - Java Development Kit (JDK) versi 17
-- Akun Google (untuk Firebase Console, Cloud Firestore, dan Google Sign-In)
+- Akun Google (untuk Firebase Auth + FCM dan Google Sign-In)
+- Akun Supabase Free (untuk database bookmark, progres, riwayat, profil publik, streak, dan misi)
 - Telegram untuk mengambil API Key / `X-App-Id` di bot [@omnifylabs1_bot](https://t.me/omnifylabs1_bot)
-- Opsional untuk deploy rules dan generate opsi Firebase: Node.js + Firebase CLI (`firebase`) serta `flutterfire_cli`
+- Opsional untuk generate opsi Firebase: `flutterfire_cli`
 
 ## Instalasi dan setup
 
@@ -108,31 +113,23 @@ Pastikan bagian **Flutter**, **Android toolchain**, dan **Android Studio** di `f
 2. Buat atau buka API Key kamu lewat menu bot.
 3. Di menu **Mobile App Auth**, hubungkan key ke **Firebase Project ID** milikmu agar bot menerbitkan `app_xxxxxxxxxxxx` (`X-App-Id`) untuk aplikasi ini.
 
-### 3. Setup Firebase project sendiri
+### 3. Setup Firebase (Auth + FCM saja, tanpa Firestore)
 
 > [!IMPORTANT]
-> Repo ini menyertakan konfigurasi default `omnime-7a477` hanya sebagai referensi. Jika kamu melakukan fork atau ingin merilis build sendiri, wajib gunakan project Firebase milikmu sendiri.
+> Repo ini menyertakan konfigurasi default `omnime-7a477` hanya sebagai referensi. Jika kamu melakukan fork atau ingin merilis build sendiri, wajib gunakan project Firebase dan Supabase milikmu sendiri.
 
-1. Buka [Firebase Console](https://console.firebase.google.com) dan buat project baru.
+1. Buka [Firebase Console](https://console.firebase.google.com) dan buat project baru. **Cloud Firestore tidak perlu diaktifkan.**
 2. Tambahkan app Android dengan package name `com.omnifylabs.anime.app` (jika kamu mengubahnya, sesuaikan juga `namespace` dan `applicationId` di `android/app/build.gradle.kts`, serta struktur paket di `android/app/src/main/kotlin/`).
 3. Unduh `google-services.json` lalu simpan ke `android/app/google-services.json`.
 4. Buka **Authentication** -> **Sign-in method**, lalu aktifkan hanya provider **Google**. Salin **Web client ID** (akan dipakai sebagai `GOOGLE_SERVER_CLIENT_ID`).
-5. Buka **Cloud Firestore** dan buat database dalam **Production mode**, lalu deploy aturan dari repo:
-
-```bash
-firebase login
-firebase use --add
-firebase deploy --only firestore:rules
-```
-
-6. Perbarui `lib/firebase_options.dart` agar cocok dengan project Firebase kamu menggunakan FlutterFire CLI:
+5. Perbarui `lib/firebase_options.dart` agar cocok dengan project Firebase kamu menggunakan FlutterFire CLI:
 
 ```bash
 dart pub global activate flutterfire_cli
 flutterfire configure
 ```
 
-7. Ambil fingerprint **SHA-1** debug agar Google Sign-In bisa berjalan saat testing di HP.
+6. Ambil fingerprint **SHA-1** debug agar Google Sign-In bisa berjalan saat testing di HP.
 
 > [!NOTE]
 > `android/.gitignore` mengikuti standar Flutter yang mengabaikan `android/gradlew`, `android/gradlew.bat`, dan `gradle-wrapper.jar` dari Git. Jika `./gradlew` belum ada setelah clone, jalankan `flutter build apk --debug` satu kali agar Flutter membuat wrapper Gradle terlebih dahulu.
@@ -145,7 +142,15 @@ cd ..
 
 Tempel nilai SHA-1 (dan SHA-256) tersebut di **Firebase Console -> Project Settings -> Your apps (Android) -> Add fingerprint**, lalu unduh ulang `google-services.json`.
 
-### 4. Jalankan di perangkat (dengan atau tanpa backend custom)
+### 4. Setup Supabase (1 file SQL)
+
+1. Buat project baru di [Supabase Dashboard](https://supabase.com/dashboard).
+2. Buka **Authentication -> Sign In / Providers -> Third-Party Auth -> Add Firebase**, lalu masukkan **Firebase Project ID** kamu.
+3. Buka **SQL Editor**, salin isi [supabase/schema_all.sql](supabase/schema_all.sql), ganti `'your-firebase-project-id'` dengan Firebase Project ID kamu, lalu jalankan sekali.
+4. Salin **Project URL** (`SUPABASE_URL`) dan **Publishable / anon key** (`SUPABASE_ANON_KEY`). Jangan pernah memakai `service_role` key di APK.
+5. Rincian opsional (custom media R2 Worker dan migrasi legacy Firestore) tersedia di [docs/supabase-setup.md](docs/supabase-setup.md).
+
+### 5. Jalankan di perangkat (dengan atau tanpa backend custom)
 
 Aktifkan **USB Debugging** di HP Android, sambungkan via kabel USB, lalu jalankan:
 
@@ -154,12 +159,14 @@ flutter devices
 flutter run \
   --dart-define=OMNIFY_BASE_URL=https://api-kamu.example.com \
   --dart-define=OMNIFY_APP_ID=app_xxxxxxxxxxxx \
-  --dart-define=GOOGLE_SERVER_CLIENT_ID=xxxx.apps.googleusercontent.com
+  --dart-define=GOOGLE_SERVER_CLIENT_ID=xxxx.apps.googleusercontent.com \
+  --dart-define=SUPABASE_URL=https://xxxx.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=sb_publishable_xxxx
 ```
 
-Jika hanya ingin memakai nilai default dari `lib/core/config/app_config.dart`, cukup jalankan `flutter run`.
+Jika hanya ingin memakai nilai default dari `lib/core/config/app_config.dart`, cukup jalankan `flutter run` dengan `SUPABASE_URL` dan `SUPABASE_ANON_KEY`.
 
-### 5. Signing keystore dan build APK / AAB rilis
+### 6. Signing keystore dan build APK / AAB rilis
 
 > [!WARNING]
 > Jangan pernah mengunggah file `.jks`, `.keystore`, atau `android/key.properties` ke Git. Keduanya sudah tercantum di `.gitignore` dan `android/.gitignore`.
@@ -200,7 +207,7 @@ flutter build appbundle --release --obfuscate --split-debug-info=build/app/outpu
 
 5. **Pengamanan sebelum sebar ke publik**: di Google Cloud Console -> Credentials -> Android API Key, batasi key ke **Android apps** (`com.omnifylabs.anime.app` + SHA-1 keystore rilis). Setelah fase development selesai, hapus SHA-1 debug dari Firebase/OAuth Client produksi.
 
-### 6. Setup Notifikasi Push Realtime (FCM) — Opsional untuk Fork
+### 7. Setup Notifikasi Push Realtime (FCM), Opsional untuk Fork
 
 Aplikasi ini sudah terintegrasi dengan `firebase_messaging` dan otomatis berlangganan (*subscribe*) ke topic **`omnime_releases`** saat pengingat episode aktif.
 
@@ -230,34 +237,38 @@ Tolong bantu saya menyiapkan, membangun, hingga men-deploy aplikasi Flutter Andr
 Ikuti urutan ini:
 
 1. Cek repo dan environment lokal:
-   - Jika folder proyek belum ada, clone repo dan masuk ke direktorinya; jika sudah di dalam folder proyek, periksa file `pubspec.yaml`, `android/app/build.gradle.kts`, `lib/core/config/app_config.dart`, dan `firestore.rules`.
-   - Jalankan `flutter doctor -v`, cek `java -version`, `adb version`, dan ketersediaan `keytool` serta `firebase` CLI.
+   - Jika folder proyek belum ada, clone repo dan masuk ke direktorinya; jika sudah di dalam folder proyek, periksa file `pubspec.yaml`, `android/app/build.gradle.kts`, `lib/core/config/app_config.dart`, dan `supabase/schema_all.sql`.
+   - Jalankan `flutter doctor -v`, cek `java -version`, `adb version`, dan ketersediaan `keytool`.
    - Jika ada komponen yang belum terpasang atau bermasalah (Flutter SDK >=3.12, Android Studio / Android SDK Platform 36 & Command-line Tools, JDK 17, atau USB debugging), berikan panduan instalasi dan perbaikan khusus OS saya sampai `flutter doctor` siap.
 
-2. Konfigurasi Firebase & Google Sign-In (project saya sendiri):
-   - Pandu saya membuat project Firebase baru, mengaktifkan Cloud Firestore (Production mode), dan mengaktifkan Authentication dengan hanya provider Google yang aktif.
+2. Konfigurasi Firebase (Auth + FCM saja, tanpa Firestore):
+   - Pandu saya membuat project Firebase baru dan mengaktifkan Authentication dengan hanya provider Google yang aktif. Cloud Firestore tidak diperlukan.
    - Cek apakah saya sudah menaruh `android/app/google-services.json`. Jika belum, minta saya mengunduhnya untuk package `com.omnifylabs.anime.app` (atau sesuaikan `android/app/build.gradle.kts` bila saya pakai package lain).
-   - Jalankan `flutterfire configure` untuk memperbarui `lib/firebase_options.dart`, lalu bantu saya deploy `firestore.rules` dengan `firebase deploy --only firestore:rules`.
+   - Jalankan `flutterfire configure` untuk memperbarui `lib/firebase_options.dart`.
    - Minta saya menyalin Web client ID (`GOOGLE_SERVER_CLIENT_ID`) dari Firebase Authentication -> Google provider.
 
-3. Konfigurasi API & Mobile App Auth:
+3. Konfigurasi Supabase (1 file SQL):
+   - Pandu saya membuat project Supabase, mengaktifkan Third-Party Auth -> Firebase dengan Firebase Project ID saya, mengganti `'your-firebase-project-id'` pada `supabase/schema_all.sql`, lalu menjalankannya satu kali di SQL Editor.
+   - Minta saya menyalin `SUPABASE_URL` dan `SUPABASE_ANON_KEY` (publishable/anon key saja, bukan `service_role`).
+
+4. Konfigurasi API & Mobile App Auth:
    - Pandu saya mengambil `OMNIFY_APP_ID` (`X-App-Id`) lewat bot Telegram `@omnifylabs1_bot` dan menautkan Mobile App Auth ke Firebase Project ID saya (tanyakan apakah saya pakai `OMNIFY_BASE_URL` default atau server API sendiri).
    - Jika ada tombol App Check di bot, ingatkan saya untuk membiarkannya non-aktif / mode Monitor dulu sampai klien mendukung Firebase App Check.
 
-4. Signing release, SHA-1/SHA-256, dan verifikasi kode:
+5. Signing release, SHA-1/SHA-256, dan verifikasi kode:
    - Jika `android/gradlew` belum ada karena ter-ignore Git, jalankan build debug sekali untuk menghasilkan wrapper Gradle, lalu jalankan `./gradlew signingReport` untuk mengambil SHA-1 debug.
    - Cek apakah `android/key.properties` dan keystore `.jks` sudah ada. Jika belum, bantu saya membuat keystore rilis dengan `keytool`, membuat `android/key.properties`, mengecek SHA-1 dan SHA-256 rilis, lalu memandu saya mendaftarkan fingerprint rilis ke Firebase Console dan mengunduh ulang `google-services.json`.
    - Pastikan `key.properties`, `*.jks`, dan `*.keystore` tidak masuk status Git yang akan ter-commit.
    - Jalankan `flutter pub get`, `flutter analyze`, dan `flutter test`, lalu periksa apakah ada error.
 
-5. Jalankan, build rilis, dan deploy:
-   - Deteksi HP via `adb devices` dan jalankan tes dengan `flutter run` memakai `--dart-define` sesuai `OMNIFY_BASE_URL`, `OMNIFY_APP_ID`, dan `GOOGLE_SERVER_CLIENT_ID` milik saya.
+6. Jalankan, build rilis, dan deploy:
+   - Deteksi HP via `adb devices` dan jalankan tes dengan `flutter run` memakai `--dart-define` sesuai `OMNIFY_BASE_URL`, `OMNIFY_APP_ID`, `GOOGLE_SERVER_CLIENT_ID`, `SUPABASE_URL`, dan `SUPABASE_ANON_KEY` milik saya.
    - Setelah berjalan lancar, build 1 APK universal rilis dengan obfuscation:
-     `flutter build apk --release --obfuscate --split-debug-info=build/app/outputs/symbols`
+     `flutter build apk --release --obfuscate --split-debug-info=build/app/outputs/symbols --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...`
    - Install APK tersebut ke HP yang terhubung lewat `adb install -r build/app/outputs/flutter-apk/app-release.apk` (atau jika saya memilih rilis Play Store, build `.aab` dengan `--obfuscate` dan `--split-debug-info`).
    - Terakhir, berikan checklist pengamanan di Google Cloud Console (membatasi Android API Key ke package + SHA-1 rilis, serta menghapus SHA-1 debug sebelum distribusi publik).
 
-Aturan ketat: jangan ubah logika bisnis aplikasi atau melonggarkan `firestore.rules`, dan jangan pernah menaruh password keystore, service account JSON, atau secret apa pun ke dalam kode sumber maupun commit Git.
+Aturan ketat: jangan ubah logika bisnis aplikasi atau melonggarkan kebijakan RLS di `supabase/schema_all.sql`, dan jangan pernah menaruh password keystore, `service_role` key, service account JSON, atau secret apa pun ke dalam kode sumber maupun commit Git.
 ```
 
 ---
@@ -295,7 +306,7 @@ File `android/gradlew`, `android/gradlew.bat`, dan `android/gradle/wrapper/gradl
 <details>
 <summary><strong>Di mana daftar bookmark, riwayat tonton, dan file unduhan saya disimpan?</strong></summary>
 
-Daftar simpanan, progres tonton per episode, dan riwayat tontonan disimpan di Cloud Firestore di bawah dokumen `users/{uid}` milik akunmu sendiri dan dijaga oleh `firestore.rules`. Berkas unduhan offline dan cache halaman disimpan secara lokal di direktori privat aplikasi pada perangkat.
+Daftar simpanan, progres tonton per episode, riwayat tontonan, profil publik, streak, level, dan misi disimpan di Supabase Postgres dan dijaga oleh RLS + Firebase Third-Party Auth. Berkas unduhan offline, cache halaman, dan backup posisi tonton 15 detik disimpan secara lokal di perangkat.
 
 </details>
 

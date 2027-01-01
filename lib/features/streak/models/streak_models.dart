@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/public_profile_models.dart';
+import 'mission_models.dart';
 
 const int kStreakMaxLevel = 9999;
 const int kStreakDailyTargetMinutes = 10;
@@ -219,6 +220,7 @@ class LeaderboardSnapshot {
     this.myEntry,
     this.myIsPublic = true,
     this.isMockData = false,
+    this.viewerUid,
   });
 
   final LeaderboardMetric metric;
@@ -228,11 +230,13 @@ class LeaderboardSnapshot {
   final LeaderboardEntry? myEntry;
   final bool myIsPublic;
   final bool isMockData;
+  final String? viewerUid;
 
   factory LeaderboardSnapshot.fromSupabaseJson(
     Map<String, dynamic> json,
-    LeaderboardMetric fallbackMetric,
-  ) {
+    LeaderboardMetric fallbackMetric, {
+    String? viewerUid,
+  }) {
     final metric = json['metric'] == 'level'
         ? LeaderboardMetric.level
         : (json['metric'] == 'streak'
@@ -263,6 +267,7 @@ class LeaderboardSnapshot {
       myEntry: myEntry,
       myIsPublic: json['my_is_public'] == true,
       isMockData: false,
+      viewerUid: viewerUid,
     );
   }
 }
@@ -356,6 +361,7 @@ class StreakState {
     this.justLitToday = false,
     this.xpGained = 0,
     this.minutesCredited = 0,
+    this.completedMissions = const <CompletedMissionNotice>[],
     this.isMockData = true,
   }) : restoresLeft = restoresLeft ?? freezesLeft,
        restoresMax = restoresMax ?? freezesMax;
@@ -388,6 +394,7 @@ class StreakState {
   final bool justLitToday;
   final int xpGained;
   final int minutesCredited;
+  final List<CompletedMissionNotice> completedMissions;
   final bool isMockData;
 
   bool get isMaxLevel => level >= kStreakMaxLevel;
@@ -526,6 +533,14 @@ class StreakState {
       justLitToday: json['just_lit_today'] == true,
       xpGained: (json['xp_gained'] as num?)?.toInt() ?? 0,
       minutesCredited: (json['minutes_credited'] as num?)?.toInt() ?? 0,
+      completedMissions: <CompletedMissionNotice>[
+        if (json['completed_missions'] is List)
+          for (final item in json['completed_missions'] as List)
+            if (item is Map)
+              CompletedMissionNotice.fromJson(
+                item.map((k, v) => MapEntry(k.toString(), v)),
+              ),
+      ],
       isMockData: false,
     );
   }
@@ -581,6 +596,7 @@ class StreakState {
     bool? justLitToday,
     int? xpGained,
     int? minutesCredited,
+    List<CompletedMissionNotice>? completedMissions,
     bool? isMockData,
   }) {
     return StreakState(
@@ -612,7 +628,101 @@ class StreakState {
       justLitToday: justLitToday ?? this.justLitToday,
       xpGained: xpGained ?? this.xpGained,
       minutesCredited: minutesCredited ?? this.minutesCredited,
+      completedMissions: completedMissions ?? this.completedMissions,
       isMockData: isMockData ?? this.isMockData,
+    );
+  }
+
+  /// Merges a compact `p_slim: true` server tick response into this state,
+  /// preserving `week_days`, `claimed_milestones`, and restore counters.
+  /// Returns `null` when [todayWib] rolled over or no full base state exists.
+  StreakState? mergeSlimTick(Map<String, dynamic> json) {
+    final nextDay = json['today_wib']?.toString().trim() ?? '';
+    if (isMockData ||
+        todayWib == null ||
+        todayWib!.isEmpty ||
+        nextDay.isEmpty ||
+        nextDay != todayWib ||
+        days.length != 7) {
+      return null;
+    }
+    final nextLit = json['is_lit_today'] == true;
+    final nextMinutes =
+        ((json['minutes_today'] as num?)?.toInt() ?? minutesToday).clamp(
+          0,
+          1440,
+        );
+    final nextEpisodes =
+        ((json['episodes_today'] as num?)?.toInt() ?? episodesToday).clamp(
+          0,
+          1000,
+        );
+    final nextStreak =
+        ((json['current_streak'] as num?)?.toInt() ?? currentStreak).clamp(
+          0,
+          1000000,
+        );
+    final nextLongest =
+        ((json['longest_streak'] as num?)?.toInt() ?? longestStreak).clamp(
+          0,
+          1000000,
+        );
+    final nextTotalXp = ((json['total_xp'] as num?)?.toInt() ?? totalXp).clamp(
+      0,
+      1000000000,
+    );
+    final rawLevel = (json['level'] as num?)?.toInt();
+    final nextLevel = (rawLevel != null && rawLevel >= 1)
+        ? rawLevel.clamp(1, kStreakMaxLevel)
+        : levelFromTotalXp(nextTotalXp);
+    final nextLevelXp =
+        ((json['level_xp'] as num?)?.toInt() ??
+                (nextTotalXp - cumulativeXpForLevel(nextLevel)))
+            .clamp(0, nextTotalXp);
+    final nextNeededXp =
+        ((json['next_level_xp'] as num?)?.toInt() ?? xpForNextLevel(nextLevel))
+            .clamp(0, 1000000);
+    final updatedDays = [
+      for (final d in days)
+        if (d.status == StreakDayStatus.todayPending ||
+            d.status == StreakDayStatus.todayActive)
+          d.copyWith(
+            status: nextLit
+                ? StreakDayStatus.todayActive
+                : StreakDayStatus.todayPending,
+            minutesWatched: nextMinutes,
+            episodesCompleted: nextEpisodes,
+          )
+        else
+          d,
+    ];
+    final updatedMilestones = [
+      for (final m in milestones)
+        m.copyWith(unlocked: m.unlocked || nextStreak >= m.days),
+    ];
+    return copyWith(
+      currentStreak: nextStreak,
+      longestStreak: nextLongest,
+      isLitToday: nextLit,
+      minutesToday: nextMinutes,
+      episodesToday: nextEpisodes,
+      totalXp: nextTotalXp,
+      level: nextLevel,
+      currentXp: nextLevelXp,
+      nextLevelXp: nextNeededXp,
+      days: updatedDays,
+      milestones: updatedMilestones,
+      justLitToday: json['just_lit_today'] == true,
+      xpGained: (json['xp_gained'] as num?)?.toInt() ?? 0,
+      minutesCredited: (json['minutes_credited'] as num?)?.toInt() ?? 0,
+      completedMissions: <CompletedMissionNotice>[
+        if (json['completed_missions'] is List)
+          for (final item in json['completed_missions'] as List)
+            if (item is Map)
+              CompletedMissionNotice.fromJson(
+                item.map((k, v) => MapEntry(k.toString(), v)),
+              ),
+      ],
     );
   }
 

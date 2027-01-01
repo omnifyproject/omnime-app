@@ -42,6 +42,7 @@ class ProfileBannerImage extends StatelessWidget {
         imageUrl: url,
         fit: BoxFit.cover,
         alignment: alignment,
+        memCacheWidth: 1100,
         fadeInDuration: const Duration(milliseconds: 140),
         fadeOutDuration: Duration.zero,
         useOldImageOnUrlChange: true,

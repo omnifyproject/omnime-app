@@ -32,7 +32,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
           }
         });
         _maybeStartAutoNextCountdown();
-        _persistProgressToFirestore();
+        _persistWatchProgress();
       }
     });
   }
@@ -200,7 +200,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
         if (_sleepTimerMode == SleepTimerMode.endOfEpisode) {
           _session.expireSleep();
         } else {
-          _persistProgressToFirestore(force: true);
+          _persistWatchProgress(force: true);
           _maybeStartAutoNextCountdown();
         }
         return;
@@ -311,31 +311,24 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
           _cachedUid;
       _cachedUid = activeUid;
       final streakNotifier = ref.read(myStreakProvider.notifier);
+      final missionsNotifier = ref.read(myMissionsProvider.notifier);
       _session.streakTracker.recordPlaybackTick(
         isPlaying: val.isPlaying,
         isBuffering: val.isBuffering,
         repo: streakRepo,
         uid: activeUid,
         now: now,
-        onUpdate: (updated) {
-          if (!mounted) return;
-          streakNotifier.applyServerState(updated);
-          if (updated.justLitToday &&
-              streakNotifier.claimLitToast(updated.todayWib)) {
-            showOmnimeToast(
-              context,
-              message: 'Api hari ini menyala',
-              subtitle:
-                  '+${updated.xpGained} XP · ${updated.currentStreak} hari',
-              icon: LucideIcons.flame,
-            );
-          }
-        },
+        onUpdate: (updated) => handleStreakTickUpdate(
+          context,
+          streakNotifier: streakNotifier,
+          missionsNotifier: missionsNotifier,
+          updated: updated,
+        ),
       );
     }
 
     _maybeStartAutoNextCountdown();
-    _persistProgressToFirestore();
+    _persistWatchProgress();
   }
 
   Future<bool> _bindStreamData(
@@ -821,6 +814,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
 
   Future<void> _switchQuality(StreamQualityOption option) async {
     if (option.label == _selectedQuality && _streamErrorMessage == null) return;
+    _persistWatchProgress(force: true);
     final fromQ = _selectedQuality;
     final prevServerId = _selectedServerId;
     final prevLoadedKey = _loadedStreamKey;
@@ -957,7 +951,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
     }
     HapticFeedback.selectionClick();
     _endHoldFastSpeed();
-    _persistProgressToFirestore(force: true);
+    _persistWatchProgress(force: true);
     _autoNextTimer?.cancel();
     _autoNextTimer = null;
     _bufferStallTimer?.cancel();
@@ -981,6 +975,8 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
       _session.completionEnqueue = null;
       _session.tried720p = false;
       _lastSyncedSecond = -999;
+      _lastLocalBackupSecond = -999;
+      _userSeeked = false;
       _pendingWatchedSeconds = 0;
       _lastWatchTickAt = null;
       _session.streakTracker.pause();

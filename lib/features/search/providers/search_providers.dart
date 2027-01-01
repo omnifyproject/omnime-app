@@ -51,12 +51,13 @@ class RecentSearchesNotifier extends StateNotifier<List<String>> {
 
   static const String _storageKey = 'omnime_recent_searches_v1';
   static const int _maxItems = 8;
+  bool _mutated = false;
 
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getStringList(_storageKey);
-      if (saved != null) {
+      if (saved != null && mounted && !_mutated) {
         state = saved;
       }
     } catch (_) {}
@@ -65,6 +66,7 @@ class RecentSearchesNotifier extends StateNotifier<List<String>> {
   Future<void> addQuery(String raw) async {
     final cleaned = raw.trim();
     if (cleaned.isEmpty) return;
+    _mutated = true;
 
     final next = <String>[
       cleaned,
@@ -79,6 +81,7 @@ class RecentSearchesNotifier extends StateNotifier<List<String>> {
   }
 
   Future<void> removeQuery(String query) async {
+    _mutated = true;
     final next = state
         .where((e) => e.toLowerCase() != query.trim().toLowerCase())
         .toList(growable: false);
@@ -90,6 +93,7 @@ class RecentSearchesNotifier extends StateNotifier<List<String>> {
   }
 
   Future<void> clearAll() async {
+    _mutated = true;
     state = const <String>[];
     try {
       final prefs = await SharedPreferences.getInstance();
