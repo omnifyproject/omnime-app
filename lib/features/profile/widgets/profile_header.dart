@@ -5,7 +5,6 @@ import '../../../core/models/public_profile_models.dart';
 import '../../../core/theme/omnime_colors.dart';
 import '../../../core/widgets/liquid_glass.dart';
 import '../../../core/widgets/omnime_shimmer.dart';
-import '../../streak/models/streak_models.dart';
 import '../../streak/widgets/community.dart';
 import '../../streak/widgets/streak_flame.dart';
 
@@ -150,17 +149,18 @@ class ProfileHeader extends StatelessWidget {
 class ProfileRecord extends StatelessWidget {
   const ProfileRecord({
     super.key,
-    required this.member,
+    required this.streakDays,
+    required this.level,
+    required this.totalXp,
     required this.rank,
     required this.levelRank,
     required this.lit,
     required this.large,
-    this.demo,
+    this.subtitle,
     this.igniteSequence = 0,
   });
-  final LeaderboardEntry member;
-  final int rank, levelRank, igniteSequence;
-  final String? demo;
+  final int streakDays, level, totalXp, rank, levelRank, igniteSequence;
+  final String? subtitle;
   final bool lit, large;
   @override
   Widget build(BuildContext context) {
@@ -183,14 +183,14 @@ class ProfileRecord extends StatelessWidget {
         );
     final streak = record(
       StreakFlame(isLit: lit, size: 37, igniteSequence: igniteSequence),
-      '${member.streakDays} hari beruntun',
-      demo ?? 'Peringkat streak #$rank',
+      '$streakDays hari beruntun',
+      subtitle ?? 'Peringkat streak #$rank',
       lit ? ember : Colors.white,
     );
-    final level = record(
+    final levelCard = record(
       const Icon(LucideIcons.layers, size: 24, color: ice),
-      'Level ${member.level}',
-      '${member.xp} XP · #$levelRank',
+      'Level $level',
+      levelRank > 0 ? '$totalXp XP · #$levelRank' : '$totalXp XP',
       ice,
     );
     return DecoratedBox(
@@ -210,7 +210,7 @@ class ProfileRecord extends StatelessWidget {
                 children: [
                   streak,
                   const Divider(height: 26, color: Colors.white12),
-                  level,
+                  levelCard,
                 ],
               )
             : Row(
@@ -222,7 +222,7 @@ class ProfileRecord extends StatelessWidget {
                     color: Colors.white12,
                     margin: const EdgeInsets.symmetric(horizontal: 10),
                   ),
-                  Expanded(flex: 5, child: level),
+                  Expanded(flex: 5, child: levelCard),
                 ],
               ),
       ),

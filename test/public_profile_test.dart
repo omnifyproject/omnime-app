@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omnime/core/data/public_profile_repository.dart';
 import 'package:omnime/core/models/public_profile_models.dart';
+import 'package:omnime/features/profile/widgets/profile_image_crop_editor.dart';
 
 Uint8List _fakeWebp({String chunk = 'VP8 ', int vp8xFlags = 0}) {
   final bytes = Uint8List(32);
@@ -153,6 +155,48 @@ void main() {
         ),
         isFalse,
       );
+    });
+  });
+
+  group('ProfileImageCropEditor math', () {
+    test('clamps offset inside image bounds and computes exact crop rect', () {
+      const src = Size(2000, 1000);
+      const vp = Size(400, 400);
+
+      // At 1x cover, image scales to 800x400 so horizontal overflow is 200px each side.
+      expect(coverBaseScale(src, vp), closeTo(0.4, 0.0001));
+      final clamped = clampCoverOffset(
+        src: src,
+        viewport: vp,
+        scale: 1.0,
+        offset: const Offset(999, -999),
+      );
+      expect(clamped.dx, closeTo(200, 0.001));
+      expect(clamped.dy, closeTo(0, 0.001));
+
+      final centerCrop = computeCoverCropRect(
+        src: src,
+        viewport: vp,
+        scale: 1.0,
+        offset: Offset.zero,
+      );
+      expect(centerCrop, const Rect.fromLTWH(500, 0, 1000, 1000));
+
+      final rightEdgeCrop = computeCoverCropRect(
+        src: src,
+        viewport: vp,
+        scale: 1.0,
+        offset: const Offset(-999, 0),
+      );
+      expect(rightEdgeCrop, const Rect.fromLTWH(1000, 0, 1000, 1000));
+
+      final zoomedCrop = computeCoverCropRect(
+        src: src,
+        viewport: vp,
+        scale: 2.0,
+        offset: Offset.zero,
+      );
+      expect(zoomedCrop, const Rect.fromLTWH(750, 250, 500, 500));
     });
   });
 }

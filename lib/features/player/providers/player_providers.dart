@@ -5,10 +5,13 @@ import 'package:video_player/video_player.dart';
 
 import '../../../core/auth/auth_service.dart';
 import '../../../core/data/home_cache_store.dart';
+import '../../../core/data/streak_repository.dart';
 import '../../../core/services/device_controls_service.dart';
 import '../../../core/services/system_notification_service.dart';
 import '../../home/providers/home_providers.dart';
 import '../../nobar/services/nobar_playback.dart';
+import '../../streak/models/streak_models.dart';
+import '../../streak/providers/streak_providers.dart';
 import '../models/stream_models.dart';
 
 /// In-memory 10-minute cache for resolved `/anime/episode` streams so
@@ -92,8 +95,18 @@ final episodeStreamProvider = FutureProvider.autoDispose
 /// across all screens, owning the handed-off live `VideoPlayerController` so
 /// video & audio continue seamlessly without freezing or rebuffering.
 class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
-  FloatingPipNotifier() : super(null);
+  FloatingPipNotifier({
+    StreakRepository? streakRepo,
+    String? Function()? currentUid,
+    void Function(StreakState updated)? onStreakUpdated,
+  }) : _streakRepo = streakRepo,
+       _currentUid = currentUid,
+       _onStreakUpdated = onStreakUpdated,
+       super(null);
 
+  final StreakRepository? _streakRepo;
+  final String? Function()? _currentUid;
+  final void Function(StreakState updated)? _onStreakUpdated;
   Timer? _ticker;
   VideoPlayerController? _liveController;
   NobarPlayback? _nobar;
@@ -223,6 +236,17 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
       return;
     }
     final nextPlaying = val.isPlaying;
+    final repo = _streakRepo;
+    final continuity = current.continuity;
+    if (repo != null && continuity != null) {
+      continuity.streakTracker.recordPlaybackTick(
+        isPlaying: nextPlaying,
+        isBuffering: val.isBuffering,
+        repo: repo,
+        uid: _currentUid?.call(),
+        onUpdate: _onStreakUpdated,
+      );
+    }
 
     if (nextPos != current.positionSeconds ||
         nextDur != current.durationSeconds ||
@@ -294,8 +318,22 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
       }
     }
     if (disposeController) {
+      final repo = _streakRepo;
+      final tracker = state?.continuity?.streakTracker;
+      if (repo != null && tracker != null) {
+        unawaited(
+          tracker.flush(
+            repo: repo,
+            uid: _currentUid?.call(),
+            roundHalfMinute: true,
+            force: true,
+            onUpdate: _onStreakUpdated,
+          ),
+        );
+      }
       state?.continuity?.close();
     } else {
+      state?.continuity?.streakTracker.pause();
       state?.continuity?.handoff(vc);
     }
     _detachNobar(dispose: disposeNobar);
@@ -398,5 +436,12 @@ class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
 
 final floatingPipProvider =
     StateNotifierProvider<FloatingPipNotifier, FloatingPipSession?>(
-  (ref) => FloatingPipNotifier(),
-);
+      (ref) => FloatingPipNotifier(
+        streakRepo: ref.watch(streakRepositoryProvider),
+        currentUid: () =>
+            ref.read(authStateProvider).value?.uid ??
+            ref.read(authServiceProvider).currentUser?.uid,
+        onStreakUpdated: (updated) =>
+            ref.read(myStreakProvider.notifier).applyServerState(updated),
+      ),
+    );

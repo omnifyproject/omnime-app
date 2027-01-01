@@ -14,6 +14,7 @@ import '../../core/widgets/omnime_artwork.dart';
 import '../../core/widgets/omnime_shimmer.dart';
 import '../detail/anime_detail_screen.dart';
 import '../streak/models/streak_models.dart';
+import '../streak/providers/streak_providers.dart';
 import '../streak/widgets/community.dart';
 import 'providers/profile_providers.dart';
 import 'providers/public_profile_providers.dart';
@@ -201,15 +202,84 @@ class _RealPublicProfileView extends ConsumerWidget {
       );
     }
 
-    final board = ref.watch(mockLeaderboardProvider(LeaderboardMetric.streak));
-    final meEntry = board.firstWhere((m) => m.isCurrentUser);
-    final streakRank = board.indexOf(meEntry) + 1;
-    final levelRank =
-        ref
-            .watch(mockLeaderboardProvider(LeaderboardMetric.level))
-            .indexWhere((m) => m.isCurrentUser) +
-        1;
-    final lit = ref.watch(mockStreakProvider).isLitToday;
+    final streakSnap = ref
+        .watch(leaderboardProvider(LeaderboardMetric.streak))
+        .unwrapPrevious()
+        .valueOrNull;
+    final levelSnap = ref
+        .watch(leaderboardProvider(LeaderboardMetric.level))
+        .unwrapPrevious()
+        .valueOrNull;
+    final realStreakRank =
+        streakSnap?.entries
+            .where((e) => e.id == userId)
+            .firstOrNull
+            ?.rank ??
+        (isOwner ? streakSnap?.myRank : null) ??
+        0;
+    final realLevelRank =
+        levelSnap?.entries
+            .where((e) => e.id == userId)
+            .firstOrNull
+            ?.rank ??
+        (isOwner ? levelSnap?.myRank : null) ??
+        0;
+    final initials = effective.displayName
+        .trim()
+        .characters
+        .take(2)
+        .toString()
+        .toUpperCase();
+    final safeInitials = initials.isEmpty ? 'O' : initials;
+    final myStreak = isOwner ? ref.watch(activeStreakProvider) : null;
+    final StreakState? realOwnerStreak =
+        (isOwner && myStreak != null && !myStreak.isMockData)
+        ? myStreak
+        : null;
+    final useOwnerDemoFallback = isOwner && !repoConfigured;
+    final demoBoard = useOwnerDemoFallback
+        ? ref.watch(mockLeaderboardProvider(LeaderboardMetric.streak))
+        : const <LeaderboardEntry>[];
+    final demoMeEntry = useOwnerDemoFallback
+        ? demoBoard.firstWhere((m) => m.isCurrentUser)
+        : null;
+    final streakRank = realStreakRank > 0
+        ? realStreakRank
+        : (demoMeEntry != null ? demoBoard.indexOf(demoMeEntry) + 1 : 0);
+    final levelRank = realLevelRank > 0
+        ? realLevelRank
+        : (useOwnerDemoFallback
+              ? ref
+                        .watch(mockLeaderboardProvider(LeaderboardMetric.level))
+                        .indexWhere((m) => m.isCurrentUser) +
+                    1
+              : 0);
+    final remoteStats = isOwner
+        ? null
+        : ref.watch(publicUserStatsProvider(userId)).valueOrNull;
+    final ({int streakDays, int level, int totalXp})? recordStats =
+        realOwnerStreak != null
+        ? (
+            streakDays: realOwnerStreak.currentStreak,
+            level: realOwnerStreak.level,
+            totalXp: realOwnerStreak.totalXp,
+          )
+        : (demoMeEntry != null
+              ? (
+                  streakDays: demoMeEntry.streakDays,
+                  level: demoMeEntry.level,
+                  totalXp: demoMeEntry.xp,
+                )
+              : (remoteStats != null
+                    ? (
+                        streakDays: remoteStats.currentStreak,
+                        level: remoteStats.level,
+                        totalXp: remoteStats.totalXp,
+                      )
+                    : null));
+    final lit = isOwner
+        ? (myStreak?.isLitToday ?? false)
+        : (remoteStats != null && remoteStats.currentStreak > 0);
     final large = MediaQuery.textScalerOf(context).scale(14) > 18;
 
     final savedCount = isOwner
@@ -231,12 +301,6 @@ class _RealPublicProfileView extends ConsumerWidget {
               .round()
         : 0;
 
-    final initials = effective.displayName
-        .trim()
-        .characters
-        .take(2)
-        .toString()
-        .toUpperCase();
     final avatarFallback = Container(
       width: 94,
       height: 94,
@@ -247,7 +311,7 @@ class _RealPublicProfileView extends ConsumerWidget {
         ),
       ),
       alignment: Alignment.center,
-      child: Text(initials.isEmpty ? 'O' : initials, style: ink(28)),
+      child: Text(safeInitials, style: ink(28)),
     );
     final avatar = ClipOval(
       child: SizedBox(
@@ -269,9 +333,17 @@ class _RealPublicProfileView extends ConsumerWidget {
       body: ProfileRefresh(
         key: ValueKey(userId),
         onRefresh: () async {
-          await ref
-              .refresh(publicProfileByIdProvider(userId).future)
-              .catchError((_) => null);
+          await Future.wait<void>([
+            ref
+                .refresh(publicProfileByIdProvider(userId).future)
+                .catchError((_) => null),
+            if (isOwner)
+              ref.read(myStreakProvider.notifier).refresh()
+            else
+              ref
+                  .refresh(publicUserStatsProvider(userId).future)
+                  .catchError((_) => null),
+          ]);
         },
         child: CustomScrollView(
           physics: const BouncingScrollPhysics(
@@ -407,14 +479,43 @@ class _RealPublicProfileView extends ConsumerWidget {
                                   ),
                               ],
                             ),
+                            if (recordStats != null) ...[
+                              const SizedBox(height: 21),
+                              ProfileRecord(
+                                streakDays: recordStats.streakDays,
+                                level: recordStats.level,
+                                totalXp: recordStats.totalXp,
+                                rank: realOwnerStreak != null
+                                    ? realStreakRank
+                                    : streakRank,
+                                levelRank: realOwnerStreak != null
+                                    ? realLevelRank
+                                    : levelRank,
+                                lit: lit,
+                                large: large,
+                                subtitle: realOwnerStreak != null
+                                    ? (realStreakRank > 0
+                                          ? 'Peringkat streak #$realStreakRank'
+                                          : 'Rekor ${realOwnerStreak.longestStreak} hari')
+                                    : 'Demo · Peringkat #$streakRank',
+                              ),
+                            ],
+                          ],
+                          if (!isOwner &&
+                              remoteStats != null &&
+                              recordStats != null) ...[
                             const SizedBox(height: 21),
                             ProfileRecord(
-                              member: meEntry,
-                              rank: streakRank,
-                              levelRank: levelRank,
+                              streakDays: recordStats.streakDays,
+                              level: recordStats.level,
+                              totalXp: recordStats.totalXp,
+                              rank: realStreakRank,
+                              levelRank: realLevelRank,
                               lit: lit,
                               large: large,
-                              demo: 'Demo · Peringkat #$streakRank',
+                              subtitle: realStreakRank > 0
+                                  ? 'Peringkat streak #$realStreakRank'
+                                  : 'Rekor ${remoteStats.longestStreak} hari',
                             ),
                           ],
                           const SizedBox(height: 26),
@@ -606,8 +707,6 @@ class _DemoPublicProfileView extends ConsumerWidget {
                             style: ink(27, Colors.white, FontWeight.w800),
                             textAlign: TextAlign.center,
                           ),
-                          const SizedBox(height: 3),
-                          Text(member.rankTitle, style: ink(14, ice)),
                           const SizedBox(height: 12),
                           Text(
                             profile.bio,
@@ -662,7 +761,9 @@ class _DemoPublicProfileView extends ConsumerWidget {
                           ),
                           const SizedBox(height: 21),
                           ProfileRecord(
-                            member: member,
+                            streakDays: member.streakDays,
+                            level: member.level,
+                            totalXp: member.xp,
                             rank: rank + 1,
                             levelRank: levelRank,
                             lit: lit,

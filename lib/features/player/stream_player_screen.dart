@@ -13,6 +13,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../app.dart';
 import '../../core/auth/auth_service.dart';
+import '../../core/data/streak_repository.dart';
 import '../../core/data/user_profile_repository.dart';
 import '../../core/models/anime_detail_models.dart';
 import '../../core/models/anime_models.dart';
@@ -41,6 +42,8 @@ import '../nobar/widgets/nobar_sheets.dart';
 import '../profile/providers/profile_providers.dart';
 import '../profile/services/watch_stats_service.dart';
 import '../settings/providers/settings_providers.dart';
+import '../streak/models/streak_models.dart';
+import '../streak/providers/streak_providers.dart';
 import 'models/stream_models.dart';
 import 'providers/player_providers.dart';
 import 'widgets/player_episode_cards.dart';
@@ -260,6 +263,8 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   int _pauseGeneration = 0;
   DateTime? _lastManualRetryAt;
   UserProfileRepository? _cachedProfileRepo;
+  StreakRepository? _cachedStreakRepo;
+  void Function(StreakState)? _cachedOnStreakUpdated;
   String? _cachedUid;
   AnimeDetail? _cachedDetail;
 
@@ -409,6 +414,17 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
     _playbackClockTick.dispose();
     _episodeStripController.dispose();
     _persistProgressToFirestore(force: true, fromDispose: true);
+    if (!_handedOffToPip && _cachedStreakRepo != null) {
+      unawaited(
+        _session.streakTracker.flush(
+          repo: _cachedStreakRepo!,
+          uid: _cachedUid,
+          roundHalfMinute: true,
+          force: true,
+          onUpdate: _cachedOnStreakUpdated,
+        ),
+      );
+    }
     _disposeVideoController();
     _disposeWebViewController();
     _restorePortraitOrientation();
@@ -591,6 +607,15 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
 
     _cachedDetail = detail;
     _cachedProfileRepo = ref.read(userProfileRepositoryProvider);
+    _cachedStreakRepo = ref.read(streakRepositoryProvider);
+    final streakNotifier = ref.read(myStreakProvider.notifier);
+    _cachedOnStreakUpdated = (updated) {
+      try {
+        streakNotifier.applyServerState(updated);
+      } on StateError {
+        // Ignore late async responses after the provider container disposes.
+      }
+    };
     _cachedUid = currentUid;
     if (currentUid != null && currentUid.isNotEmpty) {
       _bindWatchPlayback(_cachedProfileRepo!, currentUid, detail.id);

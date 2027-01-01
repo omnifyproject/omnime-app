@@ -18,6 +18,7 @@ import '../../core/widgets/omnime_toast.dart';
 import '../streak/widgets/community.dart' show ice, ink, muted;
 import 'providers/profile_providers.dart';
 import 'providers/public_profile_providers.dart';
+import 'widgets/profile_image_crop_editor.dart';
 
 class EditPublicProfileScreen extends ConsumerStatefulWidget {
   const EditPublicProfileScreen({super.key});
@@ -44,8 +45,10 @@ class _EditPublicProfileScreenState
   List<FavoriteAnimePick> _picks = <FavoriteAnimePick>[];
 
   Uint8List? _pendingBannerBytes;
+  Uint8List? _pendingBannerSource;
   bool _deleteRemoteBanner = false;
   Uint8List? _pendingAvatarBytes;
+  Uint8List? _pendingAvatarSource;
   bool _deleteRemoteAvatar = false;
 
   bool _pickingBanner = false;
@@ -96,99 +99,145 @@ class _EditPublicProfileScreenState
   bool get _isCustomR2Avatar =>
       PublicProfileRepository.isManagedAvatarUrl(_avatarUrl);
 
-  Future<void> _pickBanner() async {
+  Future<void> _pickBanner() => _pickAndCropMedia(isBanner: true);
+
+  Future<void> _pickAvatar() => _pickAndCropMedia(isBanner: false);
+
+  Future<void> _reCropBanner() async {
+    final source = _pendingBannerSource;
+    if (_busy || source == null) return;
+    await _cropAndCompress(source, isBanner: true);
+  }
+
+  Future<void> _reCropAvatar() async {
+    final source = _pendingAvatarSource;
+    if (_busy || source == null) return;
+    await _cropAndCompress(source, isBanner: false);
+  }
+
+  Future<void> _pickAndCropMedia({required bool isBanner}) async {
     if (_busy) return;
     HapticFeedback.lightImpact();
     setState(() {
-      _pickingBanner = true;
+      if (isBanner) {
+        _pickingBanner = true;
+      } else {
+        _pickingAvatar = true;
+      }
       _errorMessage = null;
     });
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1600,
-        maxHeight: 1200,
+        maxWidth: isBanner ? 1920 : 1280,
+        maxHeight: isBanner ? 1920 : 1280,
         requestFullMetadata: false,
       );
       if (picked == null) return;
       final source = await picked.readAsBytes();
       if (!mounted) return;
-
-      Uint8List? out = await _compressWebp(source, 1280, 720, 78);
-      if (out != null &&
-          out.lengthInBytes > PublicProfileRepository.maxBannerBytes) {
-        out = await _compressWebp(source, 1024, 576, 60);
-      }
-      if (out == null || !PublicProfileRepository.isValidWebp(out)) {
-        setState(() => _errorMessage = 'Gagal mengonversi banner ke WebP.');
-        return;
-      }
-      if (out.lengthInBytes > PublicProfileRepository.maxBannerBytes) {
-        setState(
-          () => _errorMessage = 'Ukuran banner masih di atas 500 KB.',
-        );
-        return;
-      }
-      setState(() {
-        _pendingBannerBytes = out;
-        _deleteRemoteBanner = false;
-      });
+      await _cropAndCompress(source, isBanner: isBanner, alreadyBusy: true);
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = 'Tidak bisa membuka galeri foto.');
       }
     } finally {
-      if (mounted) setState(() => _pickingBanner = false);
+      if (mounted) {
+        setState(() {
+          if (isBanner) {
+            _pickingBanner = false;
+          } else {
+            _pickingAvatar = false;
+          }
+        });
+      }
     }
   }
 
-  Future<void> _pickAvatar() async {
-    if (_busy) return;
-    HapticFeedback.lightImpact();
-    setState(() {
-      _pickingAvatar = true;
-      _errorMessage = null;
-    });
+  Future<void> _cropAndCompress(
+    Uint8List source, {
+    required bool isBanner,
+    bool alreadyBusy = false,
+  }) async {
+    if (!alreadyBusy) {
+      setState(() {
+        if (isBanner) {
+          _pickingBanner = true;
+        } else {
+          _pickingAvatar = true;
+        }
+        _errorMessage = null;
+      });
+    }
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        requestFullMetadata: false,
+      final cropped = await showProfileImageCropEditor(
+        context,
+        sourceBytes: source,
+        isCircle: !isBanner,
+        outputWidth: isBanner ? 1280 : 512,
+        outputHeight: isBanner ? 720 : 512,
+        title: isBanner ? 'Atur Banner' : 'Atur Foto Profil',
       );
-      if (picked == null) return;
-      final source = await picked.readAsBytes();
-      if (!mounted) return;
+      if (cropped == null || !mounted) return;
 
-      Uint8List? out = await _compressWebp(source, 512, 512, 80);
-      if (out != null &&
-          out.lengthInBytes > PublicProfileRepository.maxAvatarBytes) {
-        out = await _compressWebp(source, 384, 384, 62);
-      }
-      if (out == null || !PublicProfileRepository.isValidWebp(out)) {
-        setState(
-          () => _errorMessage = 'Gagal mengonversi foto profil ke WebP.',
+      final label = isBanner ? 'banner' : 'foto profil';
+      final maxBytes = isBanner
+          ? PublicProfileRepository.maxBannerBytes
+          : PublicProfileRepository.maxAvatarBytes;
+      final limitText = isBanner ? '500 KB' : '150 KB';
+
+      Uint8List? out = await _compressWebp(
+        cropped,
+        isBanner ? 1280 : 512,
+        isBanner ? 720 : 512,
+        isBanner ? 78 : 80,
+      );
+      if (out != null && out.lengthInBytes > maxBytes) {
+        out = await _compressWebp(
+          cropped,
+          isBanner ? 1024 : 384,
+          isBanner ? 576 : 384,
+          isBanner ? 60 : 62,
         );
+      }
+      if (!mounted) return;
+      if (out == null || !PublicProfileRepository.isValidWebp(out)) {
+        setState(() => _errorMessage = 'Gagal mengonversi $label ke WebP.');
         return;
       }
-      if (out.lengthInBytes > PublicProfileRepository.maxAvatarBytes) {
+      if (out.lengthInBytes > maxBytes) {
         setState(
-          () => _errorMessage = 'Ukuran foto profil masih di atas 150 KB.',
+          () => _errorMessage = 'Ukuran $label masih di atas $limitText.',
         );
         return;
       }
       setState(() {
-        _pendingAvatarBytes = out;
-        _deleteRemoteAvatar = false;
+        if (isBanner) {
+          _pendingBannerSource = source;
+          _pendingBannerBytes = out;
+          _deleteRemoteBanner = false;
+        } else {
+          _pendingAvatarSource = source;
+          _pendingAvatarBytes = out;
+          _deleteRemoteAvatar = false;
+        }
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _errorMessage = 'Tidak bisa membuka galeri foto.');
+        final label = isBanner ? 'banner' : 'foto profil';
+        setState(() => _errorMessage = 'Gagal memproses $label.');
       }
     } finally {
-      if (mounted) setState(() => _pickingAvatar = false);
+      if (!alreadyBusy && mounted) {
+        setState(() {
+          if (isBanner) {
+            _pickingBanner = false;
+          } else {
+            _pickingAvatar = false;
+          }
+        });
+      }
     }
   }
 
@@ -211,6 +260,7 @@ class _EditPublicProfileScreenState
     HapticFeedback.selectionClick();
     setState(() {
       _pendingBannerBytes = null;
+      _pendingBannerSource = null;
       _errorMessage = null;
       if (_bannerRef.startsWith('https://')) {
         _deleteRemoteBanner = true;
@@ -223,6 +273,7 @@ class _EditPublicProfileScreenState
     HapticFeedback.selectionClick();
     setState(() {
       _pendingBannerBytes = null;
+      _pendingBannerSource = null;
       _errorMessage = null;
       if (_bannerRef.startsWith('https://')) {
         _deleteRemoteBanner = true;
@@ -235,6 +286,7 @@ class _EditPublicProfileScreenState
     HapticFeedback.selectionClick();
     setState(() {
       _pendingAvatarBytes = null;
+      _pendingAvatarSource = null;
       _errorMessage = null;
       if (_isCustomR2Avatar) {
         _deleteRemoteAvatar = true;
@@ -477,6 +529,8 @@ class _EditPublicProfileScreenState
 
       await saveMyPublicProfile(ref, payload);
       if (!mounted) return;
+      _pendingBannerSource = null;
+      _pendingAvatarSource = null;
       _pop();
       showOmnimeToast(
         context,
@@ -656,6 +710,20 @@ class _EditPublicProfileScreenState
                                                     accent: true,
                                                   ),
                                                 ),
+                                              if (_pendingBannerSource != null)
+                                                Positioned(
+                                                  right: 12,
+                                                  bottom: 12,
+                                                  child: GestureDetector(
+                                                    onTap: _busy
+                                                        ? null
+                                                        : _reCropBanner,
+                                                    child: const _BadgePill(
+                                                      icon: LucideIcons.crop,
+                                                      label: 'Atur posisi',
+                                                    ),
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                         ),
@@ -722,6 +790,16 @@ class _EditPublicProfileScreenState
                                         child: Wrap(
                                           spacing: 6,
                                           children: [
+                                            if (_pendingAvatarSource != null)
+                                              TextButton(
+                                                onPressed: _busy
+                                                    ? null
+                                                    : _reCropAvatar,
+                                                child: Text(
+                                                  'Atur foto',
+                                                  style: ink(12, ice),
+                                                ),
+                                              ),
                                             if (hasCustomAvatar)
                                               TextButton(
                                                 onPressed: _busy

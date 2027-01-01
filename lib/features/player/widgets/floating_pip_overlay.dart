@@ -16,6 +16,8 @@ import '../../../core/widgets/omnime_artwork.dart';
 import '../../../core/widgets/omnime_toast.dart';
 import '../../nobar/models/nobar_models.dart';
 import '../../nobar/nobar_player_screen.dart';
+import '../../streak/models/streak_models.dart';
+import '../../streak/providers/streak_providers.dart';
 import '../providers/player_providers.dart';
 import '../stream_player_screen.dart';
 import 'player_stage_huds.dart';
@@ -169,6 +171,18 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<StreakState?>>(myStreakProvider, (_, next) {
+      final updated = next.valueOrNull;
+      if (updated == null || !updated.justLitToday || !mounted) return;
+      if (ref.read(myStreakProvider.notifier).claimLitToast(updated.todayWib)) {
+        showOmnimeToast(
+          context,
+          message: 'Api hari ini menyala',
+          subtitle: '+${updated.xpGained} XP · ${updated.currentStreak} hari',
+          icon: LucideIcons.flame,
+        );
+      }
+    });
     final session = ref.watch(floatingPipProvider);
     if (session == null) return const SizedBox.shrink();
 

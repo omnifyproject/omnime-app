@@ -2,14 +2,21 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omnime/core/data/public_profile_repository.dart';
+import 'package:omnime/core/data/streak_repository.dart';
 import 'package:omnime/core/data/user_profile_repository.dart';
+import 'package:omnime/core/models/public_profile_models.dart';
 import 'package:omnime/core/widgets/omnime_refresh_pill.dart';
 import 'package:omnime/core/models/user_profile_models.dart';
+import 'package:omnime/features/player/models/stream_models.dart';
 import 'package:omnime/features/profile/providers/profile_providers.dart';
+import 'package:omnime/features/profile/providers/public_profile_providers.dart';
 import 'package:omnime/features/profile/public_profile_screen.dart';
 import 'package:omnime/features/streak/models/streak_models.dart';
+import 'package:omnime/features/streak/providers/streak_providers.dart';
 import 'package:omnime/features/streak/streak_detail_screen.dart';
 import 'package:omnime/features/streak/widgets/streak_flame.dart';
+import 'package:omnime/features/streak/widgets/streak_ignition_overlay.dart';
 import 'package:omnime/features/streak/widgets/community.dart';
 
 class _MockUser extends Fake implements User {
@@ -52,6 +59,37 @@ class _MockRepo extends UserProfileRepository {
       Stream.value(const <WatchHistoryEntry>[]);
 }
 
+class _FakeConfiguredPublicProfileRepo extends PublicProfileRepository {
+  _FakeConfiguredPublicProfileRepo()
+    : super(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'fake-anon-key',
+      );
+
+  @override
+  Future<PublicProfile?> fetchProfile(String userId) async => null;
+
+  @override
+  Future<PublicProfile?> readCachedProfile(String userId) async => null;
+}
+
+class _FakeStreakRepo extends StreakRepository {
+  _FakeStreakRepo(this._handler)
+    : super(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'fake-anon-key',
+      );
+
+  final Future<StreakState> Function(String uid, int deltaMinutes) _handler;
+  int calls = 0;
+
+  @override
+  Future<StreakState> recordWatchMinutes(String uid, int deltaMinutes) {
+    calls++;
+    return _handler(uid, deltaMinutes);
+  }
+}
+
 void main() {
   setUp(() {
     StreakFlame.disableAmbientLoopForTesting = true;
@@ -59,6 +97,261 @@ void main() {
 
   tearDown(() {
     StreakFlame.disableAmbientLoopForTesting = false;
+  });
+
+  test('LeaderboardSnapshot parses Supabase RPC payload and handles private/remote flags', () {
+    final snap = LeaderboardSnapshot.fromSupabaseJson(<String, dynamic>{
+      'metric': 'streak',
+      'total_public': 2,
+      'my_rank': 2,
+      'my_is_public': true,
+      'entries': [
+        {
+          'rank': 1,
+          'user_id': 'u_real_1',
+          'display_name': 'Raka Pratama',
+          'avatar_url': 'https://media.omnifylabs.id/avatars/u1.webp',
+          'banner_ref': 'https://media.omnifylabs.id/banners/u1.webp',
+          'current_streak': 12,
+          'longest_streak': 20,
+          'level': 5,
+          'total_xp': 900,
+          'is_current_user': false,
+        },
+        {
+          'rank': 2,
+          'user_id': 'u_real_2',
+          'display_name': 'Budi',
+          'avatar_url': 'http://insecure.example/a.png',
+          'banner_ref': 'preset:c_3',
+          'current_streak': 1,
+          'longest_streak': 1,
+          'level': 1,
+          'total_xp': 42,
+          'is_current_user': true,
+        },
+      ],
+    }, LeaderboardMetric.streak);
+    expect(snap.isMockData, isFalse);
+    expect(snap.totalPublic, 2);
+    expect(snap.myRank, 2);
+    expect(snap.entries.first.isRemote, isTrue);
+    expect(snap.entries.first.initials, 'RP');
+    expect(snap.entries.first.avatarUrl, 'https://media.omnifylabs.id/avatars/u1.webp');
+    expect(snap.entries.last.avatarUrl, isNull);
+    expect(snap.entries.last.isCurrentUser, isTrue);
+  });
+
+  test('StreakMinuteTracker handles 500ms ticks, throttle retry, and daily cap', () async {
+    var mode = 'throttle';
+    final repo = _FakeStreakRepo((uid, delta) async {
+      final credited = mode == 'credit' ? delta : 0;
+      final minutesToday = mode == 'cap' ? 240 : (9 + credited);
+      return StreakState.fromSupabaseJson(<String, dynamic>{
+        'user_id': uid,
+        'today_wib': '2027-01-01',
+        'current_streak': minutesToday >= 10 ? 1 : 0,
+        'longest_streak': 1,
+        'is_lit_today': minutesToday >= 10,
+        'minutes_today': minutesToday,
+        'daily_target_minutes': 10,
+        'freezes_left': 1,
+        'freezes_max': 1,
+        'total_xp': minutesToday * 2,
+        'level': 1,
+        'level_xp': minutesToday * 2,
+        'next_level_xp': 150,
+        'minutes_credited': credited,
+        'just_lit_today': mode == 'credit',
+      });
+    });
+
+    final tracker = StreakMinuteTracker();
+    var now = DateTime(2027, 1, 1, 18, 0, 0);
+    // Simulate 500ms listener ticks for 61 seconds (should earn 1 full minute).
+    for (var i = 0; i <= 122; i++) {
+      tracker.recordPlaybackTick(
+        isPlaying: true,
+        isBuffering: false,
+        repo: repo,
+        uid: 'u_test',
+        now: now,
+      );
+      now = now.add(const Duration(milliseconds: 500));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(repo.calls, 1);
+    // Server returned minutes_credited=0 while below daily cap -> retained for retry!
+    expect(tracker.pendingMinutes, 1);
+
+    // Retry with credit succeeds and lights streak.
+    mode = 'credit';
+    final lit = await tracker.flush(
+      repo: repo,
+      uid: 'u_test',
+      force: true,
+      now: now,
+    );
+    expect(lit?.isLitToday, isTrue);
+    expect(tracker.pendingMinutes, 0);
+
+    // Daily cap response drops retry loop cleanly.
+    mode = 'cap';
+    for (var i = 0; i < 35; i++) {
+      tracker.recordPlaybackTick(
+        isPlaying: true,
+        isBuffering: false,
+        repo: repo,
+        uid: 'u_test',
+        now: now,
+      );
+      now = now.add(const Duration(seconds: 1));
+    }
+    await tracker.flush(
+      repo: repo,
+      uid: 'u_test',
+      roundHalfMinute: true,
+      force: true,
+      now: now,
+    );
+    expect(tracker.pendingMinutes, 0);
+  });
+
+  test('live currentWeekDays uses current WIB week instead of mock anchor', () {
+    const emptyLive = StreakState(
+      userId: 'live_uid',
+      currentStreak: 0,
+      longestStreak: 0,
+      isLitToday: false,
+      minutesToday: 0,
+      dailyTargetMinutes: kStreakDailyTargetMinutes,
+      freezesLeft: 1,
+      freezesMax: 1,
+      level: 1,
+      currentXp: 0,
+      nextLevelXp: 150,
+      days: <StreakDayRecord>[],
+      milestones: <StreakMilestone>[],
+      isMockData: false,
+    );
+    final wib = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final today = DateTime(wib.year, wib.month, wib.day);
+    final monday = today.subtract(Duration(days: today.weekday - DateTime.monday));
+    final week = emptyLive.currentWeekDays;
+    expect(week.length, 7);
+    expect(week.first.date, monday);
+    expect(
+      week.where((d) => d.status == StreakDayStatus.todayPending).length,
+      1,
+    );
+  });
+
+  test('MyStreakNotifier.claimLitToast allows only one toast per WIB date', () {
+    final container = ProviderContainer(
+      overrides: [profileUserProvider.overrideWithValue(null)],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(myStreakProvider.notifier);
+    expect(notifier.claimLitToast('2027-01-01'), isTrue);
+    expect(notifier.claimLitToast('2027-01-01'), isFalse);
+    expect(notifier.claimLitToast('2027-01-02'), isTrue);
+    expect(notifier.claimLitToast(null), isFalse);
+  });
+
+  test(
+    'O(1) level curve matches Postgres boundaries up to level 9999',
+    () {
+      expect(levelFromTotalXp(0), 1);
+      expect(levelFromTotalXp(149), 1);
+      expect(levelFromTotalXp(150), 2);
+      expect(levelFromTotalXp(1890), 10);
+      expect(levelFromTotalXp(3000), 13);
+      expect(levelFromTotalXp(73574), 90);
+      expect(levelFromTotalXp(73575), 91);
+      expect(levelFromTotalXp(87075), 100);
+      expect(levelFromTotalXp(14935575), 9999);
+      expect(levelFromTotalXp(99999999), 9999);
+      expect(xpForNextLevel(9999), 0);
+      expect(xpForNextLevel(91), 1500);
+      expect(cumulativeXpForLevel(10), 1890);
+      expect(cumulativeXpForLevel(91), 73575);
+    },
+  );
+
+  test('StreakState parses monthly restore fields and cache roundtrip', () {
+    final parsed = StreakState.fromSupabaseJson(<String, dynamic>{
+      'user_id': 'uid_res',
+      'today_wib': '2027-01-01',
+      'current_streak': 0,
+      'longest_streak': 12,
+      'is_lit_today': false,
+      'minutes_today': 0,
+      'daily_target_minutes': 10,
+      'restores_left': 4,
+      'restores_max': 5,
+      'restore_month_wib': '2027-01-01',
+      'can_restore': true,
+      'recoverable_streak': 10,
+      'restored': false,
+      'total_xp': 500,
+      'level': 4,
+      'level_xp': 20,
+      'next_level_xp': 195,
+    });
+    expect(parsed.restoresLeft, 4);
+    expect(parsed.restoresMax, 5);
+    expect(parsed.canRestore, isTrue);
+    expect(parsed.recoverableStreak, 10);
+
+    final cached = StreakState.fromSupabaseJson(parsed.toCacheJson());
+    expect(cached.restoresLeft, 4);
+    expect(cached.restoresMax, 5);
+    expect(cached.canRestore, isTrue);
+    expect(cached.recoverableStreak, 10);
+    expect(cached.restoreMonthWib, '2027-01-01');
+  });
+
+  test('StreakState roundtrips Supabase JSON and cache format', () {
+    final json = <String, dynamic>{
+      'user_id': 'uid_abc',
+      'today_wib': '2027-01-01',
+      'week_start_wib': '2026-12-28',
+      'current_streak': 7,
+      'longest_streak': 12,
+      'is_lit_today': true,
+      'minutes_today': 14,
+      'episodes_today': 1,
+      'daily_target_minutes': 10,
+      'freezes_left': 1,
+      'freezes_max': 1,
+      'total_xp': 3000,
+      'level': 13,
+      'level_xp': 210,
+      'next_level_xp': 330,
+      'claimed_milestones': [7],
+      'week_days': [
+        for (var i = 0; i < 7; i++)
+          {
+            'date': '2026-12-${28 + i > 31 ? (28 + i - 31).toString().padLeft(2, '0') : (28 + i)}',
+            'status': i == 4 ? 'todayActive' : (i < 4 ? 'active' : 'upcoming'),
+            'minutes_watched': i <= 4 ? 12 : 0,
+            'episodes_completed': i <= 4 ? 1 : 0,
+          },
+      ],
+    };
+    final parsed = StreakState.fromSupabaseJson(json);
+    expect(parsed.isMockData, isFalse);
+    expect(parsed.level, 13);
+    expect(parsed.currentXp, 210);
+    expect(parsed.nextLevelXp, 330);
+    expect(parsed.currentWeekDays.length, 7);
+    expect(parsed.milestones.first.unlocked, isTrue);
+
+    final cached = StreakState.fromSupabaseJson(parsed.toCacheJson());
+    expect(cached.userId, 'uid_abc');
+    expect(cached.totalXp, 3000);
+    expect(cached.currentStreak, 7);
+    expect(cached.claimedMilestones, [7]);
   });
 
   test(
@@ -70,26 +363,82 @@ void main() {
       final initial = container.read(mockStreakProvider);
       expect(initial.currentStreak, 6);
       expect(initial.isLitToday, isFalse);
-      expect(initial.currentXp, 1420);
+      expect(initial.totalXp, 1420);
+      expect(initial.level, 8);
 
       container.read(mockStreakProvider.notifier).igniteToday();
       final lit = container.read(mockStreakProvider);
       expect(lit.currentStreak, 7);
       expect(lit.isLitToday, isTrue);
-      expect(lit.currentXp, 1520);
+      expect(lit.totalXp, 1590);
+      expect(lit.currentXp, 225);
       expect(lit.igniteSequence, 1);
       expect(lit.milestones.first.unlocked, isTrue);
 
       container.read(mockStreakProvider.notifier).igniteToday();
       final replayed = container.read(mockStreakProvider);
       expect(replayed.currentStreak, 7);
-      expect(replayed.currentXp, 1520);
+      expect(replayed.totalXp, 1590);
       expect(replayed.igniteSequence, 2);
 
       container.read(mockStreakProvider.notifier).resetDemo();
       final reset = container.read(mockStreakProvider);
       expect(reset.currentStreak, 6);
       expect(reset.isLitToday, isFalse);
+    },
+  );
+
+  testWidgets(
+    'StreakDetailScreen shows Peringkatmu card when caller ranks outside top 50',
+    (tester) async {
+      final outsideTop50 = LeaderboardSnapshot.fromSupabaseJson(
+        <String, dynamic>{
+          'metric': 'streak',
+          'total_public': 100,
+          'my_rank': 73,
+          'my_is_public': true,
+          'my_entry': {
+            'rank': 73,
+            'user_id': 'u_me_outside',
+            'display_name': 'Penonton 73',
+            'current_streak': 1,
+            'longest_streak': 3,
+            'level': 2,
+            'total_xp': 180,
+            'is_current_user': true,
+          },
+          'entries': [
+            {
+              'rank': 1,
+              'user_id': 'u_top_1',
+              'display_name': 'Juara Satu',
+              'current_streak': 30,
+              'longest_streak': 30,
+              'level': 12,
+              'total_xp': 2500,
+              'is_current_user': false,
+            },
+          ],
+        },
+        LeaderboardMetric.streak,
+      );
+      expect(outsideTop50.myEntry?.id, 'u_me_outside');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            leaderboardProvider(
+              LeaderboardMetric.streak,
+            ).overrideWith((ref) async => outsideTop50),
+          ],
+          child: const MaterialApp(home: StreakDetailScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Peringkatmu'), findsOneWidget);
+      expect(find.text('#73'), findsOneWidget);
+      expect(find.text('Peringkat #73 dari 100 profil publik'), findsOneWidget);
     },
   );
 
@@ -126,10 +475,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey<int>(7)), findsOneWidget);
-    await tester.tap(find.byTooltip('Aturan dan simulasi'));
+    await tester.tap(find.byTooltip('Aturan'));
     await tester.pumpAndSettle();
     expect(find.text('Ulangi simulasi'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Ulangi simulasi'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Ulangi simulasi'));
     await tester.pumpAndSettle();
 
@@ -159,7 +510,7 @@ void main() {
 
       expect(find.text('Profil Publik'), findsOneWidget);
       expect(find.text('IdlerSMP'), findsOneWidget);
-      expect(find.text('Level 12'), findsOneWidget);
+      expect(find.text('Level 8'), findsOneWidget);
       expect(find.text('6 hari beruntun'), findsOneWidget);
 
       // Private sections must be completely hidden.
@@ -255,7 +606,7 @@ void main() {
       await t.tap(find.byType(StreakFlame));
       await t.pumpAndSettle();
       expect(t.widget<StreakFlame>(find.byType(StreakFlame)).isLit, isTrue);
-      expect(find.text('1520 / 2000 XP'), findsOneWidget);
+      expect(find.text('225 / 255 XP'), findsOneWidget);
       await tap('Lihat semua target');
       expect(find.text('+1200 XP'), findsOneWidget);
       void verifyRank(int position, String name) {
@@ -351,4 +702,135 @@ void main() {
       expect(t.binding.hasScheduledFrame, isFalse);
     }
   });
+
+  test('LeaderboardEntry rejects invalid avatar URLs via sanitizePublicHttpsUrl', () {
+    for (final bad in [
+      'https:///no-host.png',
+      'https://media.omnifylabs.id/has space.webp',
+      'http://media.omnifylabs.id/insecure.webp',
+      '',
+    ]) {
+      final entry = LeaderboardEntry.fromSupabaseJson(<String, dynamic>{
+        'user_id': 'u_bad',
+        'display_name': 'Uji',
+        'avatar_url': bad,
+      });
+      expect(entry.avatarUrl, isNull, reason: 'Expected rejection for: $bad');
+    }
+    final valid = LeaderboardEntry.fromSupabaseJson(<String, dynamic>{
+      'user_id': 'u_ok',
+      'display_name': 'Uji Valid',
+      'avatar_url': 'https://media.omnifylabs.id/avatars/u_ok.webp',
+    });
+    expect(valid.avatarUrl, 'https://media.omnifylabs.id/avatars/u_ok.webp');
+  });
+
+  testWidgets('showStreakIgnitionOverlay hides +0 XP when xpEarned is zero', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showStreakIgnitionOverlay(
+                context,
+                previousStreak: 6,
+                newStreak: 7,
+                xpEarned: 0,
+              ),
+              child: const Text('Buka'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Buka'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Lanjutkan besok.'), findsOneWidget);
+    expect(find.textContaining('+0 XP'), findsNothing);
+  });
+
+  testWidgets(
+    'PublicProfileScreen hides mock streak stats for signed-in owner when Supabase is configured',
+    (tester) async {
+      final emptySnap = const LeaderboardSnapshot(
+        metric: LeaderboardMetric.streak,
+        entries: <LeaderboardEntry>[],
+        totalPublic: 0,
+        isMockData: false,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            profileUserProvider.overrideWithValue(_MockUser()),
+            userProfileRepositoryProvider.overrideWithValue(_MockRepo()),
+            publicProfileRepositoryProvider.overrideWithValue(
+              _FakeConfiguredPublicProfileRepo(),
+            ),
+            streakRepositoryProvider.overrideWithValue(
+              _FakeStreakRepo((uid, _) async => throw StateError('unused')),
+            ),
+            myStreakProvider.overrideWith(MyStreakNotifier.new),
+            leaderboardProvider(
+              LeaderboardMetric.streak,
+            ).overrideWith((ref) async => emptySnap),
+            leaderboardProvider(
+              LeaderboardMetric.level,
+            ).overrideWith((ref) async => const LeaderboardSnapshot(
+              metric: LeaderboardMetric.level,
+              entries: <LeaderboardEntry>[],
+              totalPublic: 0,
+              isMockData: false,
+            )),
+            activeStreakProvider.overrideWith(
+              (ref) => ref.watch(mockStreakProvider),
+            ),
+          ],
+          child: const MaterialApp(
+            home: PublicProfileScreen(memberId: 'demo-uid'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('IdlerSMP'), findsOneWidget);
+      expect(find.text('6 hari beruntun'), findsNothing);
+      expect(find.text('Level 8'), findsNothing);
+      expect(find.textContaining('Demo ·'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'CommunityPage uses OmnimeRefreshGlassPill instead of default RefreshIndicator',
+    (tester) async {
+      var refreshed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CommunityPage(
+            title: 'Streak',
+            isDemo: false,
+            onRefresh: () async {
+              refreshed = true;
+            },
+            body: const SizedBox(height: 600),
+          ),
+        ),
+      );
+      expect(find.byType(RefreshIndicator), findsNothing);
+      expect(find.byType(OmnimeRefreshGlassPill), findsOneWidget);
+
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 320));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(
+        tester
+            .widget<OmnimeRefreshGlassPill>(find.byType(OmnimeRefreshGlassPill))
+            .isRefreshing,
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      expect(refreshed, isTrue);
+    },
+  );
 }

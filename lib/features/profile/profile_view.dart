@@ -25,6 +25,7 @@ import '../player/stream_player_screen.dart';
 import '../settings/app_settings_screen.dart';
 import '../settings/providers/settings_providers.dart';
 import '../streak/models/streak_models.dart';
+import '../streak/providers/streak_providers.dart';
 import '../streak/streak_detail_screen.dart';
 import '../streak/widgets/community.dart' show ink, ice, muted;
 import '../streak/widgets/streak_flame.dart';
@@ -146,6 +147,13 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
               .catchError((_) {}),
           ref.read(userProfileRepositoryProvider).refreshWatchData(user.uid),
           ref.refresh(myPublicProfileProvider.future).catchError((_) => null),
+          ref.read(myStreakProvider.notifier).refresh(),
+          ref
+              .refresh(leaderboardProvider(LeaderboardMetric.streak).future)
+              .then<void>((_) {}, onError: (Object _) {}),
+          ref
+              .refresh(leaderboardProvider(LeaderboardMetric.level).future)
+              .then<void>((_) {}, onError: (Object _) {}),
         ],
       ]);
     } catch (_) {
@@ -494,16 +502,17 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
         user != null &&
         myPublicProfile == null &&
         myPublicProfileAsync.isLoading;
-    final streak = ref.watch(mockStreakProvider);
-    final streakBoard = ref.watch(
-      mockLeaderboardProvider(LeaderboardMetric.streak),
-    );
-    final me = streakBoard.firstWhere((entry) => entry.isCurrentUser);
-    final levelRank =
-        ref
-            .watch(mockLeaderboardProvider(LeaderboardMetric.level))
-            .indexWhere((m) => m.isCurrentUser) +
-        1;
+    final streak = ref.watch(activeStreakProvider);
+    final streakBoardSnap = ref
+        .watch(leaderboardProvider(LeaderboardMetric.streak))
+        .unwrapPrevious()
+        .valueOrNull;
+    final levelBoardSnap = ref
+        .watch(leaderboardProvider(LeaderboardMetric.level))
+        .unwrapPrevious()
+        .valueOrNull;
+    final myStreakRank = streakBoardSnap?.myRank ?? 0;
+    final levelRank = levelBoardSnap?.myRank ?? 0;
     final appVersion = ref
         .watch(appVersionProvider)
         .maybeWhen(data: (v) => v == '-' ? '' : 'v$v', orElse: () => '');
@@ -592,7 +601,7 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
 
     final Widget body = SafeArea(
       key: const ValueKey<String>('profile_content_loaded'),
-      top: true,
+      top: false,
       bottom: false,
       child: NotificationListener<ScrollNotification>(
         onNotification: (event) =>
@@ -699,12 +708,12 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Color(0xe209111e),
-                            Color(0x30000713),
+                            Color(0x99030712),
+                            Color(0x1f000713),
                             Color(0xb4030b17),
                             OmnimeColors.obsidian,
                           ],
-                          stops: [0, .37, .64, 1],
+                          stops: [0, .34, .68, 1],
                         ),
                       ),
                     ),
@@ -725,7 +734,9 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                     strokeWidth: 3,
                                     strokeCap: StrokeCap.round,
                                     backgroundColor: Colors.white24,
-                                    semanticsLabel: 'Progres level demo',
+                                    semanticsLabel: streak.isMockData
+                                        ? 'Progres level demo'
+                                        : 'Progres level',
                                   ),
                                 ),
                                 _GoogleAvatarCircle(
@@ -785,7 +796,7 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                       children: [
                         _ProgressPass(
                           streak: streak,
-                          rank: streakBoard.indexOf(me) + 1,
+                          rank: myStreakRank,
                           levelRank: levelRank,
                           onTap: _openStreakDetail,
                         ),

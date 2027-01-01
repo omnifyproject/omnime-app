@@ -1,13 +1,10 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 
 import '../models/anime_models.dart';
 import '../models/user_profile_models.dart';
-
-typedef FirebaseIdTokenProvider = Future<String?> Function({bool forceRefresh});
+import 'supabase_client_helper.dart';
 
 class WatchMigrationState {
   WatchMigrationState(Map<String, dynamic> data)
@@ -50,7 +47,7 @@ class SupabaseWatchStore {
     required String anonKey,
     Dio? dio,
     FirebaseIdTokenProvider? tokenProvider,
-  }) : _baseUrl = _normalizeHttpsBaseUrl(baseUrl),
+  }) : _baseUrl = normalizeHttpsBaseUrl(baseUrl),
        _anonKey = anonKey.trim(),
        _dio =
            dio ??
@@ -61,7 +58,7 @@ class SupabaseWatchStore {
                validateStatus: (status) => status != null && status < 600,
              ),
            ),
-       _tokenProvider = tokenProvider ?? _defaultFirebaseTokenProvider;
+       _tokenProvider = tokenProvider ?? defaultFirebaseIdTokenProvider;
 
   static const String _envUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
@@ -100,23 +97,6 @@ class SupabaseWatchStore {
   static SupabaseWatchStore? fromEnvironment() {
     final store = SupabaseWatchStore(baseUrl: _envUrl, anonKey: _envAnonKey);
     return store.isConfigured ? store : null;
-  }
-
-  static String _normalizeHttpsBaseUrl(String raw) {
-    final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
-    if (trimmed.isEmpty || !trimmed.startsWith('https://')) return '';
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return '';
-    return trimmed;
-  }
-
-  static Future<String?> _defaultFirebaseTokenProvider({
-    bool forceRefresh = false,
-  }) async {
-    if (Firebase.apps.isEmpty) return null;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
-    return user.getIdToken(forceRefresh);
   }
 
   /// Strict URL sanitizer matching Postgres `CHECK` constraints:
@@ -161,29 +141,25 @@ class SupabaseWatchStore {
     String path, {
     Map<String, dynamic>? queryParameters,
     Object? data,
-  }) async {
-    if (!isConfigured) return null;
-    for (var attempt = 0; attempt < 2; attempt++) {
-      final token = await _tokenProvider(forceRefresh: attempt == 1);
-      if (token == null || token.trim().isEmpty) return null;
-      final headers = <String, String>{
-        'apikey': _anonKey,
-        'Authorization': 'Bearer ${token.trim()}',
-        'Accept': 'application/json',
-        if (data != null) 'Content-Type': 'application/json',
-      };
-      final response = await _dio.request<dynamic>(
+  }) {
+    if (!isConfigured) return Future<Response<dynamic>?>.value(null);
+    return sendAuthedSupabaseRequest(
+      tokenProvider: _tokenProvider,
+      send: (token) => _dio.request<dynamic>(
         '$_baseUrl/rest/v1/$path',
         data: data,
         queryParameters: queryParameters,
-        options: Options(method: method, headers: headers),
-      );
-      if (response.statusCode == 401 && attempt == 0) {
-        continue;
-      }
-      return response;
-    }
-    return null;
+        options: Options(
+          method: method,
+          headers: buildSupabaseHeaders(
+            anonKey: _anonKey,
+            token: token,
+            accept: 'application/json',
+            includeContentType: data != null,
+          ),
+        ),
+      ),
+    );
   }
 
   bool _isOk(Response<dynamic>? res) =>

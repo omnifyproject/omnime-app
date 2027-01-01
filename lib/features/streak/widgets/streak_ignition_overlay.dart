@@ -288,7 +288,7 @@ class _StreakIgnitionOverlayState extends State<_StreakIgnitionOverlay>
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  widget.isReplay
+                                  widget.isReplay || widget.xpEarned <= 0
                                       ? 'Lanjutkan besok.'
                                       : '+${widget.xpEarned} XP · Lanjutkan besok.',
                                   textAlign: TextAlign.center,

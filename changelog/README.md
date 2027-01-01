@@ -3,7 +3,8 @@
 Folder ini menyimpan catatan perubahan aplikasi Android `omnime-app` agar setiap rilis baru (GitHub Release & pengumuman user) terdokumentasi rapi.
 
 ## Daftar Versi
-- [Unreleased](./unreleased.md) — Belum ada perubahan baru sejak `v1.1.0-beta.1`.
+- [Unreleased](./unreleased.md) - Belum ada perubahan baru sejak `v1.1.0-beta.2`.
+- [v1.1.0-beta.2](./v1.1.0-beta.2.md) - (Pre-release) Backend streak/level/leaderboard Supabase, pemulihan streak 5×/bulan, editor crop banner & foto profil, hardening audit Fase 1 sampai 4, pull-to-refresh pill di Streak, dan banner full-bleed di Profile.
 - [v1.1.0-beta.1](./v1.1.0-beta.1.md) — (Pre-release) Profil publik Supabase, upload banner & foto profil kustom BYO Cloudflare R2, halaman Edit Profil penuh, cache lokal + shimmer skeleton, pembaruan pencarian, dan demo Streak/Leaderboard.
 - [v1.0.4](./v1.0.4.md) — Unduhan latar Android & mode Hanya Wi-Fi, mute notifikasi per judul & jam tenang lokal, status sinkronisasi & catatan rilis di Profil, handler `429`/`Retry-After`, pencarian `CancelToken`, kualitas video tersimpan, dan penguatan keamanan sinkronisasi.
 - [v1.0.4-beta.1](./v1.0.4-beta.1.md) — (Pre-release) Unduhan latar Android (Foreground Service), hybrid Supabase Postgres opsional, dock 5 tab lebih lega, dan ikon urutkan native.

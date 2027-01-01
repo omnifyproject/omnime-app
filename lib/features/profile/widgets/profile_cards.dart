@@ -579,9 +579,13 @@ class _ProgressPass extends StatelessWidget {
       children: [
         Text('${streak.currentStreak} hari beruntun', style: ink(15)),
         Text(
-          streak.isLitToday
-              ? 'Demo · Peringkat #$rank'
-              : 'Demo · ${streak.minutesRemaining} menit lagi',
+          streak.isMockData
+              ? (streak.isLitToday
+                    ? 'Demo · Peringkat #$rank'
+                    : 'Demo · ${streak.minutesRemaining} menit lagi')
+              : (streak.isLitToday
+                    ? (rank > 0 ? 'Peringkat #$rank' : 'Api menyala hari ini')
+                    : '${streak.minutesRemaining} menit lagi'),
           style: ink(12, muted, FontWeight.w400),
         ),
       ],
@@ -591,18 +595,24 @@ class _ProgressPass extends StatelessWidget {
           ? CrossAxisAlignment.start
           : CrossAxisAlignment.end,
       children: [
-        Text('Level ${streak.level} · #$levelRank', style: ink(15)),
-        Text(streak.levelTitle, style: ink(13, ice)),
+        Text(
+          levelRank > 0
+              ? 'Level ${streak.level} · #$levelRank'
+              : 'Level ${streak.level}',
+          style: ink(15),
+        ),
         const SizedBox(height: 2),
         Text(
-          '${streak.currentXp} / ${streak.nextLevelXp} XP',
-          style: ink(12, muted, FontWeight.w400),
+          streak.isMaxLevel
+              ? '${streak.totalXp} XP total'
+              : '${streak.currentXp} / ${streak.nextLevelXp} XP',
+          style: ink(12, ice, FontWeight.w400),
         ),
       ],
     );
     return Semantics(
       button: true,
-      hint: 'Buka streak, ${streak.levelTitle}, peringkat level $levelRank',
+      hint: 'Buka streak, level ${streak.level}',
       child: InkWell(
         onTap: onTap,
         child: Padding(

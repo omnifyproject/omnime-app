@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:video_player/video_player.dart';
 
+import '../../../core/data/streak_repository.dart';
 import '../../../core/data/user_profile_repository.dart';
 import '../../../core/models/anime_detail_models.dart';
 import '../../../core/models/anime_models.dart';
+import '../../streak/models/streak_models.dart';
 
 /// Shared URL/origin validator for direct media streams and embed WebViews.
 /// Prevents cleartext `http://`, LAN/metadata SSRF targets, binary downloads,
@@ -986,6 +988,123 @@ class EpisodeStreamData {
 
 enum SleepTimerMode { off, minutes15, minutes30, minutes60, endOfEpisode }
 
+/// Tracks active playback minutes across fullscreen, portrait, and Floating PiP,
+/// writing directly to Supabase via [StreakRepository] without relying on widget `ref`.
+class StreakMinuteTracker {
+  String? _uid;
+  int _pendingSeconds = 0;
+  int _pendingMinutes = 0;
+  DateTime? _lastTickAt;
+  DateTime? _nextRetryAt;
+  bool _inFlight = false;
+
+  int get pendingSeconds => _pendingSeconds;
+  int get pendingMinutes => _pendingMinutes;
+
+  void bindUser(String? uid) {
+    final clean = uid?.trim();
+    if (_uid == clean) return;
+    _uid = clean;
+    _pendingSeconds = 0;
+    _pendingMinutes = 0;
+    _lastTickAt = null;
+    _nextRetryAt = null;
+  }
+
+  void pause() {
+    _lastTickAt = null;
+  }
+
+  void recordPlaybackTick({
+    required bool isPlaying,
+    required bool isBuffering,
+    required StreakRepository repo,
+    required String? uid,
+    DateTime? now,
+    void Function(StreakState updated)? onUpdate,
+  }) {
+    bindUser(uid);
+    final activeUid = _uid;
+    if (activeUid == null || activeUid.isEmpty || !repo.isSupabaseConfigured) {
+      _lastTickAt = null;
+      return;
+    }
+    final ts = now ?? DateTime.now();
+    if (!isPlaying || isBuffering) {
+      _lastTickAt = null;
+      return;
+    }
+    final last = _lastTickAt;
+    if (last != null) {
+      final deltaSec = ts.difference(last).inMilliseconds / 1000.0;
+      if (deltaSec >= 0.9 && deltaSec <= 5.0) {
+        _pendingSeconds += deltaSec.round();
+        _lastTickAt = ts;
+        if (_pendingSeconds >= 60) {
+          final wholeMinutes = _pendingSeconds ~/ 60;
+          _pendingSeconds -= wholeMinutes * 60;
+          _pendingMinutes = (_pendingMinutes + wholeMinutes).clamp(0, 240);
+        }
+      } else if (deltaSec > 5.0) {
+        _lastTickAt = ts;
+      }
+    } else {
+      _lastTickAt = ts;
+    }
+    if (_pendingMinutes > 0 && !_inFlight) {
+      unawaited(flush(repo: repo, uid: activeUid, onUpdate: onUpdate));
+    }
+  }
+
+  Future<StreakState?> flush({
+    required StreakRepository repo,
+    required String? uid,
+    bool roundHalfMinute = false,
+    bool force = false,
+    DateTime? now,
+    void Function(StreakState updated)? onUpdate,
+  }) async {
+    bindUser(uid);
+    final activeUid = _uid;
+    if (activeUid == null || activeUid.isEmpty || !repo.isSupabaseConfigured) {
+      return null;
+    }
+    if (roundHalfMinute && _pendingSeconds >= 30) {
+      _pendingMinutes = (_pendingMinutes + 1).clamp(0, 240);
+      _pendingSeconds = 0;
+    }
+    final ts = now ?? DateTime.now();
+    if (_pendingMinutes <= 0 || _inFlight) return null;
+    if (!force && _nextRetryAt != null && ts.isBefore(_nextRetryAt!)) {
+      return null;
+    }
+    final batch = _pendingMinutes.clamp(1, 5);
+    _pendingMinutes -= batch;
+    _inFlight = true;
+    try {
+      final updated = await repo.recordWatchMinutes(activeUid, batch);
+      if (_uid != activeUid) return null;
+      final uncredited = (batch - updated.minutesCredited).clamp(0, batch);
+      if (uncredited > 0 && updated.minutesToday < 240) {
+        _pendingMinutes = (_pendingMinutes + uncredited).clamp(0, 240);
+        _nextRetryAt = DateTime.now().add(const Duration(seconds: 20));
+      } else {
+        _nextRetryAt = null;
+      }
+      onUpdate?.call(updated);
+      return updated;
+    } catch (_) {
+      if (_uid == activeUid) {
+        _pendingMinutes = (_pendingMinutes + batch).clamp(0, 240);
+        _nextRetryAt = DateTime.now().add(const Duration(seconds: 15));
+      }
+      return null;
+    } finally {
+      _inFlight = false;
+    }
+  }
+}
+
 /// State that follows one regular playback through fullscreen and floating PiP.
 class PlaybackContinuity {
   SleepTimerMode sleepMode = SleepTimerMode.off;
@@ -997,6 +1116,7 @@ class PlaybackContinuity {
   String? completionQueuedBy;
   Object? completionEnqueue;
   WatchPlayback? watchPlayback;
+  final StreakMinuteTracker streakTracker = StreakMinuteTracker();
 
   void setSleep(SleepTimerMode mode, {Duration? delay}) {
     _alarm?.cancel();

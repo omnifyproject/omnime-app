@@ -709,6 +709,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     // Detach live controller before mounting FloatingPipOverlay and pop on the
     // next frame so active drag teardown never triggers `_dependents.isEmpty`.
     final handoffController = _videoController;
+    _session.streakTracker.pause();
     _session.handoff(handoffController);
     final wasPlaying = handoffController != null
         ? handoffController.value.isPlaying
@@ -794,16 +795,19 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final String? uid;
     final UserProfileRepository? repo;
     final AnimeDetail? detail;
+    final MyStreakNotifier? streakNotifier;
     if (mounted && !fromDispose) {
       uid =
           ref.read(authStateProvider).value?.uid ??
           ref.read(authServiceProvider).currentUser?.uid;
       repo = ref.read(userProfileRepositoryProvider);
       detail = _resolvedDetail();
+      streakNotifier = ref.read(myStreakProvider.notifier);
     } else {
       uid = _cachedUid;
       repo = _cachedProfileRepo;
       detail = _cachedDetail;
+      streakNotifier = null;
     }
     if (uid == null || uid.isEmpty || repo == null || detail == null) return;
     if (_session.completionEnqueue != null) return;
@@ -821,6 +825,7 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
       unawaited(repo.recordWatchedGenres(uid: uid, genres: detail.genres));
     }
 
+    final hadCheckpoint = _lastSyncedSecond >= 5;
     _lastSyncedSecond = sec;
 
     final pendingSeconds = _pendingWatchedSeconds;
@@ -834,6 +839,32 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
     final queued = _session.completionQueuedBy == uid;
     final account = uid;
     final repository = repo;
+    final streakRepo = _cachedStreakRepo;
+    if (streakRepo != null &&
+        _session.streakTracker.pendingMinutes > 0 &&
+        streakNotifier != null) {
+      final notifier = streakNotifier;
+      unawaited(
+        _session.streakTracker.flush(
+          repo: streakRepo,
+          uid: account,
+          onUpdate: (updated) {
+            if (!mounted) return;
+            notifier.applyServerState(updated);
+            if (updated.justLitToday &&
+                notifier.claimLitToast(updated.todayWib)) {
+              showOmnimeToast(
+                context,
+                message: 'Api hari ini menyala',
+                subtitle:
+                    '+${updated.xpGained} XP · ${updated.currentStreak} hari',
+                icon: LucideIcons.flame,
+              );
+            }
+          },
+        ),
+      );
+    }
     unawaited(
       WatchStatsService.completedMinutes.flush(
         account,
@@ -853,23 +884,68 @@ extension _StreamPlayerControls on _StreamPlayerScreenState {
       final session = _session;
       final attempt = session.completionEnqueue = Object();
       final consumedSeconds = pendingSeconds - _pendingWatchedSeconds;
+      final activeDetail = detail;
+      final checkpointEntry = WatchProgressEntry(
+        animeId: activeDetail.id,
+        title: activeDetail.title,
+        posterUrl: activeDetail.posterUrl,
+        bannerUrl: activeDetail.bannerUrl,
+        episodeNumber: _currentEpisodeNumber,
+        episodeLabel: 'EP $_currentEpisodeNumber',
+        positionSeconds: sec,
+        durationSeconds: totalSec,
+        updatedAt: DateTime.now(),
+      );
       unawaited(
-        repo
-            .recordCompletedEpisode(
-              uid: uid,
-              animeId: detail.id,
-              title: detail.title,
-              posterUrl: detail.posterUrl,
-              episodeNumber: _currentEpisodeNumber,
-              episodeLabel: 'Episode $_currentEpisodeNumber',
-              watchedMinutes: earnedMinutes,
-              deferSync: true,
-              playback: playback,
+        (hadCheckpoint
+                ? Future<void>.value()
+                : repository
+                      .saveWatchProgress(
+                        uid: account,
+                        entry: checkpointEntry,
+                        playback: playback,
+                      )
+                      .catchError((Object _) {}))
+            .then(
+              (_) => repository.recordCompletedEpisode(
+                uid: account,
+                animeId: activeDetail.id,
+                title: activeDetail.title,
+                posterUrl: activeDetail.posterUrl,
+                episodeNumber: _currentEpisodeNumber,
+                episodeLabel: 'Episode $_currentEpisodeNumber',
+                watchedMinutes: earnedMinutes,
+                deferSync: true,
+                playback: playback,
+              ),
             )
             .then(
               (_) {
                 if (session.completionEnqueue == attempt) {
                   session.completionQueuedBy = uid;
+                }
+                if (streakNotifier != null) {
+                  final notifier = streakNotifier;
+                  unawaited(
+                    repository
+                        .flushPendingCompletions(account)
+                        .catchError((Object _) {})
+                        .then((_) => notifier.refresh())
+                        .then((updated) {
+                          if (updated != null &&
+                              updated.isLitToday &&
+                              notifier.claimLitToast(updated.todayWib) &&
+                              mounted) {
+                            showOmnimeToast(
+                              context,
+                              message: 'Api hari ini menyala',
+                              subtitle: 'Streak ${updated.currentStreak} hari',
+                              icon: LucideIcons.flame,
+                            );
+                          }
+                        })
+                        .catchError((Object _) {}),
+                  );
                 }
               },
               onError: (Object _) {

@@ -20,3 +20,11 @@ Worker write-only untuk upload dan hapus banner serta foto profil ke Cloudflare 
    ```
 
 Kosongkan `MEDIA_UPLOAD_URL` jika tidak memakai upload galeri; aplikasi tetap memakai preset banner bawaan.
+
+## Runbook Moderasi Banner (Cloudflare Cache)
+Saat admin memblokir banner dengan mengubah `public.public_profiles.banner_blocked = true`, RPC sudah otomatis menyembunyikan URL banner dan menampilkan `preset:c_3` di aplikasi. Karena file gambar memakai header `Cache-Control: public, max-age=31536000, immutable` dengan query `?v=<ts>`, URL lama tetap tersimpan di edge cache Cloudflare sampai di-purge.
+
+Untuk menghapus URL lama segera:
+1. Catat URL penuh banner yang diblokir (`https://media.domainkamu.com/banners/{uid}.webp?v=<ts>`).
+2. Hapus atau timpa objek `banners/{uid}.webp` di bucket R2 jika konten tidak boleh disimpan.
+3. Buka Cloudflare Dashboard -> zona domain kamu -> Caching -> Configuration -> Purge Cache -> Custom Purge, lalu masukkan URL penuh tersebut (beserta query `?v=<ts>`).

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'widgets/rank_showcase.dart';
 import 'package:flutter/material.dart';
@@ -5,8 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/omnime_colors.dart';
 import '../../core/widgets/liquid_glass.dart';
+import '../../core/widgets/omnime_shimmer.dart';
+import '../../core/widgets/omnime_toast.dart';
 import '../profile/public_profile_screen.dart';
 import 'models/streak_models.dart';
+import 'providers/streak_providers.dart';
 import 'widgets/community.dart';
 import 'widgets/streak_flame.dart';
 import 'widgets/streak_ignition_overlay.dart';
@@ -19,11 +24,89 @@ class StreakDetailScreen extends ConsumerStatefulWidget {
 
 class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
   LeaderboardMetric metric = LeaderboardMetric.streak;
+  String? _checkedLitDayKey;
+  bool _restoring = false;
+
+  Future<void> _restore(StreakState s) async {
+    if (_restoring || !s.canRestore) return;
+    HapticFeedback.lightImpact();
+    setState(() => _restoring = true);
+    try {
+      final updated = await ref.read(myStreakProvider.notifier).restoreStreak();
+      if (!mounted) return;
+      if (updated != null && updated.restored) {
+        final xpNote = updated.xpGained > 0 ? ' · +${updated.xpGained} XP' : '';
+        showOmnimeToast(
+          context,
+          message: 'Streak ${updated.currentStreak} hari dipulihkan$xpNote',
+          subtitle: 'Sisa ${updated.restoresLeft} pemulihan bulan ini.',
+          icon: LucideIcons.rotate_ccw,
+        );
+      } else {
+        showOmnimeToast(
+          context,
+          message: 'Streak tidak bisa dipulihkan',
+          subtitle: 'Jatah bulan ini habis atau terlewat lebih dari 1 hari.',
+          tone: OmnimeToastTone.warning,
+          icon: LucideIcons.circle_alert,
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      showOmnimeToast(
+        context,
+        message: 'Gagal memulihkan streak',
+        subtitle: 'Periksa koneksi internet lalu coba lagi.',
+        tone: OmnimeToastTone.error,
+        icon: LucideIcons.circle_alert,
+      );
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  void _maybeAutoPlayLitOverlay(StreakState s) {
+    final uid = s.userId;
+    final day = s.todayWib;
+    if (s.isMockData || !s.isLitToday || uid == null || day == null) return;
+    final key = '$uid:$day';
+    if (_checkedLitDayKey == key) return;
+    _checkedLitDayKey = key;
+    final repo = ref.read(streakRepositoryProvider);
+    unawaited(
+      repo.hasSeenLitOverlay(uid, day).then((seen) async {
+        if (seen || !mounted) return;
+        await repo.markSeenLitOverlay(uid, day);
+        if (!mounted || MediaQuery.disableAnimationsOf(context)) return;
+        await showStreakIgnitionOverlay(
+          context,
+          previousStreak: (s.currentStreak - 1).clamp(0, s.currentStreak),
+          newStreak: s.currentStreak,
+          xpEarned: s.xpGained,
+          isReplay: false,
+        );
+      }),
+    );
+  }
   bool _today(StreakDayRecord d) =>
       d.status == StreakDayStatus.todayActive ||
       d.status == StreakDayStatus.todayPending;
   void ignite(StreakState s) {
     HapticFeedback.lightImpact();
+    if (!s.isMockData) {
+      if (!s.isLitToday) return;
+      ref.read(myStreakProvider.notifier).replayFlame();
+      if (!MediaQuery.disableAnimationsOf(context)) {
+        showStreakIgnitionOverlay(
+          context,
+          previousStreak: s.currentStreak,
+          newStreak: s.currentStreak,
+          xpEarned: 0,
+          isReplay: true,
+        );
+      }
+      return;
+    }
     ref.read(mockStreakProvider.notifier).igniteToday();
     final next = ref.read(mockStreakProvider);
     if (!MediaQuery.disableAnimationsOf(context)) {
@@ -31,13 +114,13 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
         context,
         previousStreak: s.currentStreak,
         newStreak: next.currentStreak,
-        xpEarned: next.currentXp - s.currentXp,
+        xpEarned: next.totalXp - s.totalXp,
         isReplay: s.isLitToday,
       );
     }
   }
 
-  void rules() {
+  void rules(StreakState s) {
     showOmnimeGlassSheet<void>(
       context: context,
       builder: (c) => SingleChildScrollView(
@@ -65,20 +148,20 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                     (
                       LucideIcons.clock,
                       'Target harian',
-                      '5 menit',
-                      'Tonton 5 menit atau selesaikan satu episode untuk menjaga streak.',
+                      '10 menit',
+                      'Tonton 10 menit aktif atau selesaikan satu episode untuk menyalakan api. Mode cadangan WebView tidak menambah menit.',
                     ),
                     (
-                      LucideIcons.shield,
-                      'Jeda aman',
-                      '1× per minggu',
-                      'Kalau terlewat sehari, jatah jeda otomatis terpakai. Jatah kembali setiap Senin.',
+                      LucideIcons.rotate_ccw,
+                      'Pulihkan streak',
+                      '5× per bulan',
+                      'Terlewat 1 hari? Pulihkan sebelum 00.00 WIB. Jatah kembali tiap awal bulan; lewat 2 hari streak mulai dari 0.',
                     ),
                     (
                       LucideIcons.award,
                       'Perolehan XP',
                       '50 XP per episode',
-                      'Kamu juga mendapat 2 XP per menit dan bonus 100 sampai 1.200 XP saat mencapai target streak.',
+                      'Dapat 2 XP per menit (maks 240 mnt/hari), +20 XP nyalakan api harian, dan bonus 100 sampai 10.000 XP di target streak.',
                     ),
                   ]) ...[
                     if (icon != LucideIcons.clock)
@@ -125,20 +208,22 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            Text(
-              'Simulasi memberi 100 XP sekali dan tidak mengubah progres akunmu.',
-              style: ink(13, muted, FontWeight.w400),
-            ),
-            const SizedBox(height: 10),
-            if (ref.read(mockStreakProvider).isLitToday)
-              TextButton(
-                onPressed: () {
-                  ref.read(mockStreakProvider.notifier).resetDemo();
-                  Navigator.pop(c);
-                },
-                child: Text('Ulangi simulasi', style: ink(15, ice)),
+            if (s.isMockData) ...[
+              const SizedBox(height: 14),
+              Text(
+                'Mode demo tidak mengubah progres akunmu.',
+                style: ink(13, muted, FontWeight.w400),
               ),
+              const SizedBox(height: 10),
+              if (ref.read(mockStreakProvider).isLitToday)
+                TextButton(
+                  onPressed: () {
+                    ref.read(mockStreakProvider.notifier).resetDemo();
+                    Navigator.pop(c);
+                  },
+                  child: Text('Ulangi simulasi', style: ink(15, ice)),
+                ),
+            ],
           ],
         ),
       ),
@@ -147,13 +232,30 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(mockStreakProvider);
-    final list = ref.watch(mockLeaderboardProvider(metric));
+    final s = ref.watch(activeStreakProvider);
+    if (!s.isMockData && s.isLitToday) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _maybeAutoPlayLitOverlay(s);
+      });
+    }
+    final boardAsync = ref.watch(leaderboardProvider(metric)).unwrapPrevious();
+    final snapshot = boardAsync.valueOrNull;
     final motion = !MediaQuery.disableAnimationsOf(context);
     final lit = s.isLitToday;
     return CommunityPage(
       title: 'Streak',
-      info: rules,
+      isDemo: s.isMockData,
+      info: () => rules(s),
+      onRefresh: s.isMockData
+          ? null
+          : () async {
+              await Future.wait<void>([
+                ref.read(myStreakProvider.notifier).refresh(),
+                ref
+                    .refresh(leaderboardProvider(metric).future)
+                    .then<void>((_) {}, onError: (Object _) {}),
+              ]);
+            },
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -233,6 +335,8 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                                 Semantics(
                                   label: d.isLit
                                       ? 'Tercapai'
+                                      : d.status == StreakDayStatus.freeze
+                                      ? 'Dipulihkan'
                                       : _today(d)
                                       ? 'Hari ini'
                                       : 'Belum tiba',
@@ -243,12 +347,18 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                                     alignment: Alignment.center,
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
-                                      color: d.isLit ? ember : Colors.white10,
+                                      color: d.isLit
+                                          ? ember
+                                          : d.status == StreakDayStatus.freeze
+                                          ? OmnimeColors.surfaceElevated
+                                          : Colors.white10,
                                       border: _today(d)
                                           ? Border.all(
                                               color: lit ? Colors.white : ember,
                                               width: 2,
                                             )
+                                          : d.status == StreakDayStatus.freeze
+                                          ? Border.all(color: ice, width: 1.5)
                                           : null,
                                     ),
                                     child: d.isLit
@@ -256,6 +366,12 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                                             Icons.check_rounded,
                                             size: 19,
                                             color: OmnimeColors.obsidian,
+                                          )
+                                        : d.status == StreakDayStatus.freeze
+                                        ? const Icon(
+                                            LucideIcons.rotate_ccw,
+                                            size: 14,
+                                            color: ice,
                                           )
                                         : FittedBox(
                                             child: Text(
@@ -277,8 +393,10 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                     Semantics(
                       liveRegion: true,
                       child: Text(
-                        lit
-                            ? 'Target hari ini tercapai · +100 XP'
+                        s.canRestore
+                            ? 'Pulihkan streak ${s.recoverableStreak} hari'
+                            : lit
+                            ? 'Target hari ini tercapai'
                             : 'Tonton ${s.minutesRemaining} menit lagi hari ini',
                         style: ink(16),
                         textAlign: TextAlign.center,
@@ -286,11 +404,58 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${s.minutesToday} menit ditonton · ${s.freezesLeft} jeda tersisa',
+                      s.canRestore
+                          ? '${s.restoresLeft} / ${s.restoresMax} pemulihan tersisa bulan ini'
+                          : '${s.minutesToday} menit ditonton · ${s.restoresLeft} pemulihan tersisa',
                       style: ink(13, muted, FontWeight.w400),
                       textAlign: TextAlign.center,
                     ),
-                    if (!lit || motion) ...[
+                    if (!s.isMockData && s.canRestore) ...[
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: OmnimeColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: _restoring ? null : () => _restore(s),
+                          icon: _restoring
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(LucideIcons.rotate_ccw, size: 17),
+                          label: Text(
+                            _restoring
+                                ? 'Memulihkan...'
+                                : 'Pulihkan ${s.recoverableStreak} hari',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (!s.isMockData && !lit) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(
+                        value: (s.minutesToday / s.dailyTargetMinutes).clamp(
+                          0.0,
+                          1.0,
+                        ),
+                        minHeight: 5,
+                        color: ember,
+                        backgroundColor: Colors.white12,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ],
+                    if ((s.isMockData && !lit) || (lit && motion)) ...[
                       const SizedBox(height: 14),
                       SizedBox(
                         width: double.infinity,
@@ -321,7 +486,13 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
           const SizedBox(height: 20),
           _Targets(s),
           const SizedBox(height: 30),
-          Text('Leaderboard', style: ink(22)),
+          Row(
+            children: [
+              Expanded(child: Text('Leaderboard', style: ink(22))),
+              if (snapshot?.isMockData == true)
+                Text('Demo', style: ink(12, OmnimeColors.textSubtle)),
+            ],
+          ),
           const SizedBox(height: 12),
           Material(
             color: OmnimeColors.surfaceCard,
@@ -380,11 +551,48 @@ class _StreakDetailScreenState extends ConsumerState<StreakDetailScreen> {
           const SizedBox(height: 12),
           AnimatedSwitcher(
             duration: pace(context),
-            child: _Ranking(
-              key: ValueKey(metric),
-              members: list,
-              byDays: metric == LeaderboardMetric.streak,
-            ),
+            child: snapshot == null
+                ? (boardAsync.hasError
+                      ? Padding(
+                          key: ValueKey('err-$metric'),
+                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          child: Text(
+                            'Gagal memuat leaderboard. Tarik ke bawah untuk coba lagi.',
+                            style: ink(13, muted, FontWeight.w400),
+                            textAlign: TextAlign.center,
+                          ),
+                        )
+                      : OmnimeShimmerScope(
+                          key: ValueKey('loading-$metric'),
+                          child: const Column(
+                            children: [
+                              OmnimeShimmerSurface(
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(22),
+                                ),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  height: 180,
+                                ),
+                              ),
+                              SizedBox(height: 12),
+                              OmnimeShimmerSurface(
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(18),
+                                ),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  height: 64,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ))
+                : _Ranking(
+                    key: ValueKey(metric),
+                    snapshot: snapshot,
+                    byDays: metric == LeaderboardMetric.streak,
+                  ),
           ),
         ],
       ),
@@ -429,7 +637,7 @@ class _TargetsState extends State<_Targets> {
             title: Text(
               next == null
                   ? 'Semua target tercapai'
-                  : '${next.days - s.currentStreak} hari lagi untuk +${next.xpReward} XP',
+                  : '${(next.days - s.currentStreak).clamp(0, next.days)} hari lagi untuk +${next.xpReward} XP',
               style: ink(15),
             ),
             subtitle: Text(
@@ -519,25 +727,38 @@ class _TargetsState extends State<_Targets> {
 }
 
 class _Ranking extends StatelessWidget {
-  const _Ranking({super.key, required this.members, required this.byDays});
-  final List<LeaderboardEntry> members;
+  const _Ranking({super.key, required this.snapshot, required this.byDays});
+  final LeaderboardSnapshot snapshot;
   final bool byDays;
   @override
   Widget build(BuildContext context) {
+    final members = snapshot.entries;
     final stacked =
         MediaQuery.textScalerOf(context).scale(14) > 18 ||
         MediaQuery.sizeOf(context).width < 360;
     final pos = members.indexWhere((m) => m.isCurrentUser);
+    final myRank = snapshot.myRank ?? (pos >= 0 ? pos + 1 : null);
+    final myEntry = pos >= 0 ? members[pos] : snapshot.myEntry;
     final gap = pos > 0
         ? (byDays
               ? members[pos - 1].streakDays - members[pos].streakDays
               : members[pos - 1].level - members[pos].level)
         : 0;
+    if (members.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Text(
+          'Belum ada profil publik di leaderboard.',
+          style: ink(14, muted, FontWeight.w400),
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (members.length >= 3) RankShowcase(members: members, byDays: byDays),
-        if (pos >= 0)
+        RankShowcase(members: members, byDays: byDays),
+        if (myEntry != null && myRank != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Material(
@@ -548,8 +769,7 @@ class _Ranking extends StatelessWidget {
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) =>
-                        PublicProfileScreen(memberId: members[pos].id),
+                    builder: (_) => PublicProfileScreen(memberId: myEntry.id),
                   ),
                 ),
                 child: Padding(
@@ -559,23 +779,33 @@ class _Ranking extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      CommunityPortrait(members[pos], round: true, size: 38),
+                      CommunityPortrait(myEntry, round: true, size: 38),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('Peringkatmu', style: ink(15)),
-                            if (gap > 0)
+                            if (pos > 0 && gap > 0)
                               Text(
                                 'Selisih $gap ${byDays ? 'hari' : 'level'} dari #$pos',
+                                style: ink(13, muted, FontWeight.w400),
+                              )
+                            else if (pos < 0 && snapshot.totalPublic > 0)
+                              Text(
+                                'Peringkat #$myRank dari ${snapshot.totalPublic} profil publik',
+                                style: ink(13, muted, FontWeight.w400),
+                              )
+                            else if (snapshot.totalPublic == 1)
+                              Text(
+                                'Peringkat #1 dari 1 profil publik',
                                 style: ink(13, muted, FontWeight.w400),
                               ),
                           ],
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text('#${pos + 1}', style: ink(22, ice, FontWeight.w800)),
+                      Text('#$myRank', style: ink(22, ice, FontWeight.w800)),
                       const Icon(
                         Icons.chevron_right_rounded,
                         size: 18,
@@ -586,102 +816,118 @@ class _Ranking extends StatelessWidget {
                 ),
               ),
             ),
+          )
+        else if (!snapshot.isMockData && !snapshot.myIsPublic)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              decoration: BoxDecoration(
+                color: OmnimeColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Text(
+                'Profilmu sedang privat. Aktifkan profil publik di Edit Profil agar muncul di leaderboard.',
+                style: ink(13, muted, FontWeight.w400),
+              ),
+            ),
           ),
-        Material(
-          color: OmnimeColors.surfaceCard,
-          borderRadius: BorderRadius.circular(20),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (final (i, m) in members.indexed.skip(
-                members.length >= 3 ? 3 : 0,
-              )) ...[
-                if (i > 3)
-                  const Divider(
-                    height: 1,
-                    indent: 94,
-                    color: OmnimeColors.borderSubtle,
-                  ),
-                Material(
-                  color: m.isCurrentUser
-                      ? OmnimeColors.surfaceElevated
-                      : Colors.transparent,
+        if (members.length > 3)
+          Material(
+            color: OmnimeColors.surfaceCard,
+            borderRadius: BorderRadius.circular(20),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (i, m) in members.indexed.skip(3)) ...[
+                  if (i > 3)
+                    const Divider(
+                      height: 1,
+                      indent: 94,
+                      color: OmnimeColors.borderSubtle,
+                    ),
+                  Material(
+                    color: m.isCurrentUser
+                        ? OmnimeColors.surfaceElevated
+                        : Colors.transparent,
 
-                  child: InkWell(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => PublicProfileScreen(memberId: m.id),
+                    child: InkWell(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => PublicProfileScreen(memberId: m.id),
+                        ),
                       ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 30,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                '${i + 1}',
-                                style: ink(15, i < 3 ? ember : muted),
-                              ),
-                            ),
-                          ),
-                          CommunityPortrait(m, round: true),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  m.isCurrentUser ? 'Kamu' : m.name,
-                                  style: ink(15),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 30,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '${m.rank > 0 ? m.rank : i + 1}',
+                                  style: ink(15, i < 3 ? ember : muted),
                                 ),
-                                if (stacked)
-                                  Text(
-                                    byDays
-                                        ? '${m.streakDays} hari'
-                                        : 'Lv. ${m.level}',
-                                    style: ink(14, ice),
-                                  )
-                                else
-                                  Text(
-                                    m.rankTitle,
-                                    style: ink(12, muted, FontWeight.w400),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          if (!stacked)
-                            Text(
-                              byDays
-                                  ? '${m.streakDays} hari'
-                                  : 'Lv. ${m.level}',
-                              style: ink(
-                                14,
-                                m.isCurrentUser ? ice : Colors.white,
                               ),
                             ),
-                          const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: muted,
-                          ),
-                        ],
+                            CommunityPortrait(m, round: true),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    m.isCurrentUser ? 'Kamu' : m.name,
+                                    style: ink(15),
+                                  ),
+                                  if (stacked)
+                                    Text(
+                                      byDays
+                                          ? '${m.streakDays} hari'
+                                          : 'Lv. ${m.level}',
+                                      style: ink(14, ice),
+                                    )
+                                  else
+                                    Text(
+                                      byDays
+                                          ? 'Lv. ${m.level}'
+                                          : '${m.streakDays} hari',
+                                      style: ink(12, muted, FontWeight.w400),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (!stacked)
+                              Text(
+                                byDays
+                                    ? '${m.streakDays} hari'
+                                    : 'Lv. ${m.level}',
+                                style: ink(
+                                  14,
+                                  m.isCurrentUser ? ice : Colors.white,
+                                ),
+                              ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: muted,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
       ],
     );
   }

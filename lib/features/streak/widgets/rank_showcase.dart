@@ -1,5 +1,7 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import '../../../core/models/public_profile_models.dart';
 import '../../../core/theme/omnime_colors.dart';
 import '../../profile/public_profile_screen.dart';
 import '../models/streak_models.dart';
@@ -19,18 +21,54 @@ class RankShowcase extends StatelessWidget {
       byDays: byDays,
       large: large,
     );
+    final count = members.length < 3 ? members.length : 3;
+    final leaderBanner = members.isNotEmpty
+        ? sanitizeBannerRef(members.first.bannerRef)
+        : null;
+    final leaderNetworkBanner =
+        (leaderBanner != null && leaderBanner.startsWith('https://'))
+        ? leaderBanner
+        : null;
+    final leaderAssetBanner =
+        (leaderBanner != null && leaderBanner.startsWith('preset:'))
+        ? (resolvePresetBannerAsset(leaderBanner) ?? 'assets/images/collage/c_3.jpg')
+        : 'assets/images/collage/c_3.jpg';
+    final order = count == 1
+        ? const [0]
+        : (count == 2 ? const [1, 0] : const [1, 0, 2]);
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
       child: Stack(
         children: [
           Positioned.fill(
-            child: Image.asset(
-              'assets/images/collage/c_3.jpg',
-              fit: BoxFit.cover,
-              alignment: const Alignment(0, -.34),
-              cacheWidth: 760,
-              excludeFromSemantics: true,
-            ),
+            child: leaderNetworkBanner != null
+                ? CachedNetworkImage(
+                    imageUrl: leaderNetworkBanner,
+                    memCacheWidth: 760,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, -.34),
+                    placeholder: (_, _) => Image.asset(
+                      'assets/images/collage/c_3.jpg',
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, -.34),
+                      cacheWidth: 760,
+                      excludeFromSemantics: true,
+                    ),
+                    errorWidget: (_, _, _) => Image.asset(
+                      'assets/images/collage/c_3.jpg',
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, -.34),
+                      cacheWidth: 760,
+                      excludeFromSemantics: true,
+                    ),
+                  )
+                : Image.asset(
+                    leaderAssetBanner,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, -.34),
+                    cacheWidth: 760,
+                    excludeFromSemantics: true,
+                  ),
           ),
           Positioned.fill(
             child: DecoratedBox(
@@ -51,12 +89,12 @@ class RankShowcase extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 36, 6, 0),
             child: large
-                ? Column(children: [for (int i = 0; i < 3; i++) place(i)])
+                ? Column(children: [for (int i = 0; i < count; i++) place(i)])
                 : IntrinsicHeight(
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final i in [1, 0, 2])
+                        for (final i in order)
                           Expanded(
                             flex: i == 0 ? 12 : 10,
                             child: Padding(
@@ -109,14 +147,57 @@ class _Finalist extends StatelessWidget {
                 padding: const EdgeInsets.all(5),
                 child: ClipOval(
                   key: ValueKey('round-$rank'),
-                  child: Image.asset(
-                    portraitPath(member),
-                    key: ValueKey('portrait-$rank'),
-                    fit: BoxFit.cover,
-                    alignment: const Alignment(0, -.55),
-                    cacheWidth: 320,
-                    excludeFromSemantics: true,
-                  ),
+                  child: member.isRemote
+                      ? SizedBox.expand(
+                          key: ValueKey('portrait-$rank'),
+                          child: member.avatarUrl != null
+                              ? CachedNetworkImage(
+                                  imageUrl: member.avatarUrl!,
+                                  memCacheWidth: 320,
+                                  fit: BoxFit.cover,
+                                  placeholder: (_, _) => ColoredBox(
+                                    color: Color(member.avatarColorValue),
+                                    child: Center(
+                                      child: Text(
+                                        member.initials.isEmpty
+                                            ? 'O'
+                                            : member.initials,
+                                        style: ink(rank == 1 ? 26 : 20),
+                                      ),
+                                    ),
+                                  ),
+                                  errorWidget: (_, _, _) => ColoredBox(
+                                    color: Color(member.avatarColorValue),
+                                    child: Center(
+                                      child: Text(
+                                        member.initials.isEmpty
+                                            ? 'O'
+                                            : member.initials,
+                                        style: ink(rank == 1 ? 26 : 20),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : ColoredBox(
+                                  color: Color(member.avatarColorValue),
+                                  child: Center(
+                                    child: Text(
+                                      member.initials.isEmpty
+                                          ? 'O'
+                                          : member.initials,
+                                      style: ink(rank == 1 ? 26 : 20),
+                                    ),
+                                  ),
+                                ),
+                        )
+                      : Image.asset(
+                          portraitPath(member),
+                          key: ValueKey('portrait-$rank'),
+                          fit: BoxFit.cover,
+                          alignment: const Alignment(0, -.55),
+                          cacheWidth: 320,
+                          excludeFromSemantics: true,
+                        ),
                 ),
               ),
             ),

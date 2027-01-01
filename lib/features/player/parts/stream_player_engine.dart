@@ -301,6 +301,39 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
       });
     }
 
+    if (mounted) {
+      final streakRepo =
+          _cachedStreakRepo ?? ref.read<StreakRepository>(streakRepositoryProvider);
+      _cachedStreakRepo = streakRepo;
+      final activeUid =
+          ref.read(authStateProvider).value?.uid ??
+          ref.read(authServiceProvider).currentUser?.uid ??
+          _cachedUid;
+      _cachedUid = activeUid;
+      final streakNotifier = ref.read(myStreakProvider.notifier);
+      _session.streakTracker.recordPlaybackTick(
+        isPlaying: val.isPlaying,
+        isBuffering: val.isBuffering,
+        repo: streakRepo,
+        uid: activeUid,
+        now: now,
+        onUpdate: (updated) {
+          if (!mounted) return;
+          streakNotifier.applyServerState(updated);
+          if (updated.justLitToday &&
+              streakNotifier.claimLitToast(updated.todayWib)) {
+            showOmnimeToast(
+              context,
+              message: 'Api hari ini menyala',
+              subtitle:
+                  '+${updated.xpGained} XP · ${updated.currentStreak} hari',
+              icon: LucideIcons.flame,
+            );
+          }
+        },
+      );
+    }
+
     _maybeStartAutoNextCountdown();
     _persistProgressToFirestore();
   }
@@ -950,6 +983,7 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
       _lastSyncedSecond = -999;
       _pendingWatchedSeconds = 0;
       _lastWatchTickAt = null;
+      _session.streakTracker.pause();
       _showLandscapeDrawer = false;
     });
     _scheduleControlsAutoHide();

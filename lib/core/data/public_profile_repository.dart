@@ -2,14 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/public_profile_models.dart';
-
-typedef PublicProfileTokenProvider =
-    Future<String?> Function({bool forceRefresh});
+import 'supabase_client_helper.dart';
 
 final class PublicProfileException implements Exception {
   const PublicProfileException(this.message, {this.statusCode});
@@ -28,10 +24,10 @@ class PublicProfileRepository {
     String? supabaseAnonKey,
     String? mediaUploadUrl,
     Dio? dio,
-    PublicProfileTokenProvider? tokenProvider,
-  }) : _supabaseUrl = _normalizeHttpsBase(supabaseUrl ?? _envSupabaseUrl),
+    FirebaseIdTokenProvider? tokenProvider,
+  }) : _supabaseUrl = normalizeHttpsBaseUrl(supabaseUrl ?? _envSupabaseUrl),
        _supabaseAnonKey = (supabaseAnonKey ?? _envSupabaseAnonKey).trim(),
-       _mediaUploadUrl = _normalizeHttpsBase(
+       _mediaUploadUrl = normalizeHttpsBaseUrl(
          mediaUploadUrl ?? _envMediaUploadUrl,
        ),
        _dio =
@@ -43,7 +39,7 @@ class PublicProfileRepository {
                validateStatus: (status) => status != null && status < 600,
              ),
            ),
-       _tokenProvider = tokenProvider ?? _defaultFirebaseTokenProvider;
+       _tokenProvider = tokenProvider ?? defaultFirebaseIdTokenProvider;
 
   static const String _envSupabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envSupabaseAnonKey = String.fromEnvironment(
@@ -60,61 +56,32 @@ class PublicProfileRepository {
   final String _supabaseAnonKey;
   final String _mediaUploadUrl;
   final Dio _dio;
-  final PublicProfileTokenProvider _tokenProvider;
+  final FirebaseIdTokenProvider _tokenProvider;
 
   bool get isSupabaseConfigured =>
       _supabaseUrl.isNotEmpty && _supabaseAnonKey.isNotEmpty;
 
   bool get isMediaUploadConfigured => _mediaUploadUrl.isNotEmpty;
 
-  static String _normalizeHttpsBase(String raw) {
-    final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
-    if (trimmed.isEmpty || !trimmed.startsWith('https://')) return '';
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return '';
-    return trimmed;
-  }
-
-  static Future<String?> _defaultFirebaseTokenProvider({
-    bool forceRefresh = false,
-  }) async {
-    if (Firebase.apps.isEmpty) return null;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
-    return user.getIdToken(forceRefresh);
-  }
-
-  Future<String?> _requireToken({bool forceRefresh = false}) async {
-    final token = await _tokenProvider(forceRefresh: forceRefresh);
-    if (token == null || token.trim().isEmpty) return null;
-    return token.trim();
-  }
-
   Future<Response<dynamic>> _authedRequest(
     Future<Response<dynamic>> Function(String token) send,
   ) async {
-    final token = await _requireToken();
-    if (token == null) {
+    final res = await sendAuthedSupabaseRequest(
+      tokenProvider: _tokenProvider,
+      send: send,
+    );
+    if (res == null) {
       throw const PublicProfileException('Silakan masuk akun terlebih dahulu.');
-    }
-    var res = await send(token);
-    if (res.statusCode == 401) {
-      final refreshed = await _requireToken(forceRefresh: true);
-      if (refreshed != null && refreshed != token) {
-        res = await send(refreshed);
-      }
     }
     return res;
   }
 
-  Map<String, String> _supabaseHeaders(String token, {String? prefer}) {
-    return <String, String>{
-      'apikey': _supabaseAnonKey,
-      'Authorization': 'Bearer $token',
-      'Content-Type': 'application/json',
-      'Prefer': ?prefer,
-    };
-  }
+  Map<String, String> _supabaseHeaders(String token, {String? prefer}) =>
+      buildSupabaseHeaders(
+        anonKey: _supabaseAnonKey,
+        token: token,
+        prefer: prefer,
+      );
 
   static String _cacheKeyFor(String uid) =>
       'omnime_public_profile_v1_${base64Url.encode(utf8.encode(uid))}';
