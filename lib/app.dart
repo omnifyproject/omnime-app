@@ -26,6 +26,9 @@ import 'features/nobar/models/nobar_models.dart';
 import 'features/nobar/nobar_player_screen.dart';
 import 'features/nobar/nobar_rooms_screen.dart';
 import 'features/notifications/notifications_view.dart';
+import 'features/profile/edit_public_profile_screen.dart';
+import 'features/profile/public_profile_screen.dart';
+import 'features/streak/streak_detail_screen.dart';
 import 'features/player/models/stream_models.dart';
 import 'features/player/stream_player_screen.dart';
 import 'features/player/widgets/floating_pip_overlay.dart';
@@ -168,6 +171,29 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) => _slideFadePage(
           state: state,
           child: const DownloadsScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/streak',
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: const StreakDetailScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/profile/edit',
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: const EditPublicProfileScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/profile/public',
+        pageBuilder: (context, state) => _slideFadePage(
+          state: state,
+          child: PublicProfileScreen(
+            memberId: state.uri.queryParameters['id'] ?? 'me',
+          ),
         ),
       ),
       GoRoute(

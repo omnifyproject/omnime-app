@@ -1,0 +1,11 @@
+name = "omnime-media-worker"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "omnime-media"
+
+[vars]
+FIREBASE_PROJECT_ID = "GANTI_DENGAN_FIREBASE_PROJECT_ID"
+MEDIA_PUBLIC_BASE_URL = "https://media.domainkamu.com"

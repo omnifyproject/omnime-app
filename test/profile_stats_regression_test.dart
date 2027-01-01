@@ -17,6 +17,7 @@ import 'package:omnime/core/models/user_profile_models.dart';
 import 'package:omnime/features/profile/profile_view.dart';
 import 'package:omnime/features/profile/providers/profile_providers.dart';
 import 'package:omnime/features/profile/services/watch_stats_service.dart';
+import 'package:omnime/features/streak/widgets/streak_flame.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 typedef _Data = Map<String, dynamic>;
@@ -338,7 +339,11 @@ WatchHistoryEntry episode(int series, int number, int time) {
 }
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    StreakFlame.disableAmbientLoopForTesting = true;
+    SharedPreferences.setMockInitialValues({});
+  });
+  tearDown(() => StreakFlame.disableAmbientLoopForTesting = false);
 
   test(
     'QTA-01 measures SDK operations for 30 checkpoints without collection scans',
@@ -597,7 +602,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(reads, {for (final table in tables) table: 1});
-    await tester.drag(find.byType(ListView).first, const Offset(0, 450));
+    final scroll = find.byType(CustomScrollView).first;
+    final streak = find.text('6 hari beruntun');
+    final initial = tester.getTopLeft(streak).dy;
+    final gesture = await tester.startGesture(tester.getCenter(scroll));
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 200));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.getTopLeft(streak).dy, greaterThan(initial));
+    expect(tester.getBottomLeft(find.byType(FlexibleSpaceBar)).dy, closeTo(tester.getTopLeft(streak).dy-16, 8));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(streak, findsOneWidget);
     await tester.pumpAndSettle();
     expect(reads, {for (final table in tables) table: 2});
   });
@@ -969,6 +986,38 @@ void main() {
     expect(entries.last.title, 'Series 1');
   });
 
+  testWidgets('private profile keeps its banner, controls and filters on a small screen', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 780));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var logout = false;
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(
+      home: Scaffold(body: ProfileView(onRequestLogout: () => logout = true)),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byType(FlexibleSpaceBar), findsOneWidget);
+    expect(find.byTooltip('Pengaturan'), findsOneWidget);
+    expect(find.text('Akun Google'), findsOneWidget);
+    expect(find.text('Belum ada'), findsOneWidget);
+    final completed = tester.getTopLeft(find.text('Ep Selesai'));
+    final genre = tester.getTopLeft(find.text('Genre Favorit'));
+    expect(completed.dy, closeTo(genre.dy, 1));
+    expect(completed.dx, lessThan(genre.dx));
+    await tester.tap(find.text('Keluar'));
+    expect(logout, isTrue);
+    await tester.scrollUntilVisible(find.text('Riwayat'), 150);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Riwayat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Riwayat Tontonan'), findsOneWidget);
+    expect(find.byTooltip('Pengaturan').hitTestable(), findsNothing);
+    expect(find.text('Daftar Tersimpan'), findsNothing);
+    await tester.tap(find.text('Tersimpan (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Daftar Tersimpan'), findsOneWidget);
+    expect(find.text('Riwayat Tontonan'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('late completion preserves only active next-episode resumes', (
     tester,
   ) async {
@@ -1000,6 +1049,8 @@ void main() {
       ),
     );
     history.add([]);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Series 0 · Episode 2'), 200);
     await tester.pumpAndSettle();
     expect(find.text('Series 0 · Episode 2'), findsOneWidget);
     history.add([
@@ -1052,6 +1103,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ep Selesai'), findsOneWidget);
     expect(find.text('50'), findsNWidgets(2));
+    await tester.scrollUntilVisible(find.text('The Series 0 (CN) · Episode 26'), 200);
+    await tester.pumpAndSettle();
     expect(find.text('The Series 0 (CN) · Episode 26'), findsOneWidget);
     expect(find.text('Series 0 · EP 25'), findsNothing);
     expect(find.text('Series 3 · EP 1'), findsOneWidget);
@@ -1152,6 +1205,8 @@ void main() {
     auth.add(_Account('first'));
     await tester.pumpAndSettle();
     expect(find.text('Comedy'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Series 0 · EP 1'), 200);
+    await tester.pumpAndSettle();
     expect(find.text('Series 0 · EP 1'), findsOneWidget);
     auth.add(_Account('second'));
     await tester.pumpAndSettle();

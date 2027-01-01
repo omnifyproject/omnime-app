@@ -1,0 +1,158 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omnime/core/data/public_profile_repository.dart';
+import 'package:omnime/core/models/public_profile_models.dart';
+
+Uint8List _fakeWebp({String chunk = 'VP8 ', int vp8xFlags = 0}) {
+  final bytes = Uint8List(32);
+  bytes.setRange(0, 4, 'RIFF'.codeUnits);
+  final bd = ByteData.sublistView(bytes);
+  bd.setUint32(4, bytes.length - 8, Endian.little);
+  bytes.setRange(8, 12, 'WEBP'.codeUnits);
+  bytes.setRange(12, 16, chunk.codeUnits);
+  if (chunk == 'VP8X') {
+    bytes[20] = vp8xFlags;
+  }
+  return bytes;
+}
+
+void main() {
+  group('PublicProfile models & sanitization', () {
+    test('sanitizeBannerRef allows valid presets and short HTTPS URLs only', () {
+      expect(sanitizeBannerRef('preset:hero_main'), 'preset:hero_main');
+      expect(sanitizeBannerRef('preset:unknown_key'), kDefaultBannerRef);
+      expect(
+        sanitizeBannerRef('https://media.omnifylabs.id/banners/u1.webp?v=123'),
+        'https://media.omnifylabs.id/banners/u1.webp?v=123',
+      );
+      expect(sanitizeBannerRef('http://insecure.example/a.webp'), kDefaultBannerRef);
+      expect(sanitizeBannerRef('data:image/png;base64,AAAA'), kDefaultBannerRef);
+      expect(sanitizeBannerRef('https://a.com/has space.webp'), kDefaultBannerRef);
+    });
+
+    test('blocked custom banner falls back to default preset', () {
+      const profile = PublicProfile(
+        userId: 'uid_1',
+        displayName: 'Test',
+        bannerRef: 'https://media.omnifylabs.id/banners/uid_1.webp?v=1',
+        bannerBlocked: true,
+      );
+      expect(profile.effectiveBannerRef, kDefaultBannerRef);
+      expect(profile.networkBannerUrl, isNull);
+      expect(profile.fallbackAssetBanner, kDefaultBannerAsset);
+    });
+
+    test('toUpsertPayload omits banner_blocked and clamps favorite_picks to 3', () {
+      final profile = PublicProfile(
+        userId: 'uid_1',
+        displayName: 'A' * 60,
+        bio: 'B' * 200,
+        bannerBlocked: true,
+        favoritePicks: [
+          for (int i = 0; i < 5; i++)
+            FavoriteAnimePick(
+              animeId: 'a$i',
+              title: 'Anime $i',
+              posterUrl: i == 0 ? 'data:image/png;base64,xxx' : 'https://cdn.x/$i.jpg',
+              note: 'N' * 150,
+            ),
+        ],
+      );
+      final payload = profile.toUpsertPayload();
+      expect(payload.containsKey('banner_blocked'), isFalse);
+      expect(payload.containsKey('email'), isFalse);
+      expect((payload['display_name'] as String).length, 40);
+      expect((payload['bio'] as String).length, 160);
+      final picks = payload['favorite_picks'] as List;
+      expect(picks.length, 3);
+      expect((picks.first as Map).containsKey('poster_url'), isFalse);
+      expect(((picks.first as Map)['note'] as String).length, 120);
+    });
+  });
+
+  group('PublicProfileRepository WebP & config guards', () {
+    test('accepts static WebP and rejects animated or non-WebP payloads', () {
+      expect(PublicProfileRepository.isValidWebp(_fakeWebp(chunk: 'VP8 ')), isTrue);
+      expect(PublicProfileRepository.isValidWebp(_fakeWebp(chunk: 'VP8L')), isTrue);
+      expect(
+        PublicProfileRepository.isValidWebp(_fakeWebp(chunk: 'VP8X', vp8xFlags: 0x00)),
+        isTrue,
+      );
+      expect(
+        PublicProfileRepository.isValidWebp(_fakeWebp(chunk: 'VP8X', vp8xFlags: 0x02)),
+        isFalse,
+      );
+      expect(
+        PublicProfileRepository.isValidWebp(Uint8List.fromList('<svg></svg>'.codeUnits)),
+        isFalse,
+      );
+    });
+
+    test('media upload stays optional when MEDIA_UPLOAD_URL is empty', () {
+      final repo = PublicProfileRepository(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'anon',
+        mediaUploadUrl: '',
+        tokenProvider: ({forceRefresh = false}) async => 'tok',
+      );
+      expect(repo.isSupabaseConfigured, isTrue);
+      expect(repo.isMediaUploadConfigured, isFalse);
+      expect(PublicProfileRepository.maxAvatarBytes, 153600);
+      expect(PublicProfileRepository.maxBannerBytes, 512000);
+    });
+
+    test('uploadAvatarWebp rejects payloads over 150 KB before network call', () async {
+      final repo = PublicProfileRepository(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'anon',
+        mediaUploadUrl: 'https://upload.example.com',
+        tokenProvider: ({forceRefresh = false}) async => 'tok',
+      );
+      final oversized = Uint8List(PublicProfileRepository.maxAvatarBytes + 1);
+      await expectLater(
+        repo.uploadAvatarWebp(oversized),
+        throwsA(isA<PublicProfileException>()),
+      );
+    });
+
+    test('sanitizePublicHttpsUrl enforces allowedHosts when provided', () {
+      const allowed = {'media.omnifylabs.id'};
+      expect(
+        sanitizePublicHttpsUrl(
+          'https://media.omnifylabs.id/banners/u1.webp?v=1',
+          allowedHosts: allowed,
+        ),
+        'https://media.omnifylabs.id/banners/u1.webp?v=1',
+      );
+      expect(
+        sanitizePublicHttpsUrl(
+          'https://attacker.example/banners/u1.webp',
+          allowedHosts: allowed,
+        ),
+        isNull,
+      );
+    });
+
+    test('isManagedAvatarUrl ignores Google photos and unrelated paths', () {
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://media.omnifylabs.id/avatars/u1.webp?v=1',
+        ),
+        isTrue,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://lh3.googleusercontent.com/avatars/photo.jpg',
+        ),
+        isFalse,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://example.com/other/avatars/x.webp',
+        ),
+        isFalse,
+      );
+    });
+  });
+}
