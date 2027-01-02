@@ -1,16 +1,7 @@
--- Omnime All-in-One Supabase Schema (Postgres 15+ + Firebase Third-Party Auth)
---
--- Setup (1-time, idempotent):
---   1. Supabase Dashboard -> Authentication -> Sign In / Providers -> Third-Party Auth
---      -> Add Firebase -> enter your Firebase Project ID.
---   2. Replace 'your-firebase-project-id' below with your exact Firebase Project ID,
---      then run this file once in SQL Editor.
---   3. Optional (if deploying Cloudflare R2 Media Worker for custom avatar/banner):
---      update public.app_media_config
---      set allowed_media_hosts = array['media.yourdomain.com']
---      where id = 1;
---
--- Zero image blobs, zero base64 URLs, zero Supabase Storage buckets.
+-- Omnime Supabase Schema (Postgres 15+ + Firebase Third-Party Auth)
+-- 1. Add Firebase provider under Authentication -> Third-Party Auth.
+-- 2. Replace 'your-firebase-project-id' below and execute once in SQL Editor.
+-- 3. Optional R2 media host: update public.app_media_config.allowed_media_hosts.
 
 begin;
 
@@ -195,12 +186,8 @@ revoke all on table public.watch_completion_receipts, public.watch_history_epoch
 drop policy if exists "saved_anime_owner_all" on public.saved_anime;
 create policy "saved_anime_owner_all"
   on public.saved_anime
-  for all to anon, authenticated
+  for select to anon, authenticated
   using (
-    coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
-    and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
-  )
-  with check (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
@@ -208,12 +195,8 @@ create policy "saved_anime_owner_all"
 drop policy if exists "watch_progress_owner_all" on public.watch_progress;
 create policy "watch_progress_owner_all"
   on public.watch_progress
-  for all to anon, authenticated
+  for select to anon, authenticated
   using (
-    coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
-    and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
-  )
-  with check (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
@@ -221,12 +204,8 @@ create policy "watch_progress_owner_all"
 drop policy if exists "watch_history_owner_all" on public.watch_history;
 create policy "watch_history_owner_all"
   on public.watch_history
-  for all to anon, authenticated
+  for select to anon, authenticated
   using (
-    coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
-    and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
-  )
-  with check (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
@@ -247,7 +226,7 @@ create table if not exists public.public_profiles (
   ),
   banner_blocked boolean not null default false,
   bio text not null default '' check (char_length(bio) <= 160),
-  is_public boolean not null default true,
+  is_public boolean not null default false,
   favorite_picks jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
@@ -270,12 +249,24 @@ begin
   if p_url is null then
     return true;
   end if;
-  if char_length(p_url) > 512 or p_url not like 'https://%' or p_url ~ '\s' then
+  if char_length(p_url) > 512
+     or p_url not like 'https://%'
+     or p_url ~ '\s'
+     or p_url ~ '[[:cntrl:]]'
+     or position(chr(92) in p_url) > 0 then
     return false;
   end if;
 
-  v_host := lower(split_part(split_part(substring(p_url from 9), '/', 1), '?', 1));
-  if v_host = '' or v_host like '%:%' then
+  v_host := lower(
+    split_part(
+      split_part(
+        split_part(substring(p_url from 9), '/', 1),
+        '?', 1
+      ),
+      '#', 1
+    )
+  );
+  if v_host = '' or position(':' in v_host) > 0 or position('@' in v_host) > 0 then
     return false;
   end if;
 
@@ -300,6 +291,7 @@ declare
   item jsonb;
   k text;
   poster text;
+  v_poster_authority text;
   note_txt text;
   aid text;
   ttl text;
@@ -369,8 +361,27 @@ begin
         raise exception 'favorite_picks.poster_url must be a string or null' using errcode = '22023';
       end if;
       poster := item->>'poster_url';
-      if char_length(poster) > 512 or poster not like 'https://%' or poster ~ '\s' or poster ~ '[[:cntrl:]]' then
+      if char_length(poster) > 512
+         or poster not like 'https://%'
+         or poster ~ '\s'
+         or poster ~ '[[:cntrl:]]'
+         or position(chr(92) in poster) > 0 then
         raise exception 'favorite_picks.poster_url must be a short HTTPS URL' using errcode = '22023';
+      end if;
+      v_poster_authority := split_part(
+        split_part(
+          split_part(substring(poster from 9), '/', 1),
+          '?', 1
+        ),
+        '#', 1
+      );
+      if v_poster_authority = ''
+         or v_poster_authority = ':443'
+         or position('@' in v_poster_authority) > 0
+         or position('[' in v_poster_authority) > 0
+         or (position(':' in v_poster_authority) > 0 and right(v_poster_authority, 4) <> ':443')
+         or (position(':' in v_poster_authority) > 0 and position(':' in left(v_poster_authority, length(v_poster_authority) - 4)) > 0) then
+        raise exception 'favorite_picks.poster_url has invalid authority' using errcode = '22023';
       end if;
     end if;
 
@@ -1035,6 +1046,44 @@ begin
 end;
 $function$;
 
+create or replace function public._grant_streak_milestones(
+  p_current_streak integer,
+  p_claimed_milestones integer[]
+)
+returns table (
+  claimed_milestones integer[],
+  new_milestones integer[],
+  xp_milestone integer
+)
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_claimed integer[] := coalesce(p_claimed_milestones, '{}'::integer[]);
+  v_new integer[] := '{}'::integer[];
+  v_xp integer := 0;
+  v_m record;
+begin
+  for v_m in
+    select * from (
+      values
+        (7, 100), (14, 250), (30, 600), (60, 1200),
+        (100, 2500), (180, 4000), (365, 10000)
+    ) as milestones(days, xp_reward)
+  loop
+    if coalesce(p_current_streak, 0) >= v_m.days
+      and not (v_m.days = any(v_claimed))
+    then
+      v_claimed := array_append(v_claimed, v_m.days);
+      v_new := array_append(v_new, v_m.days);
+      v_xp := v_xp + v_m.xp_reward;
+    end if;
+  end loop;
+  return query select v_claimed, v_new, v_xp;
+end;
+$$;
+
 create or replace function public._apply_watch_activity(
   p_uid text,
   p_minutes_requested integer,
@@ -1068,7 +1117,6 @@ declare
   v_just_lit boolean := false;
   v_has_freeze boolean := false;
   v_new_milestones integer[] := '{}'::integer[];
-  v_m record;
   v_missions jsonb;
   v_mission_xp integer := 0;
 begin
@@ -1151,22 +1199,10 @@ begin
     v_stats.last_lit_date_wib := v_today;
     v_stats.longest_streak := greatest(v_stats.longest_streak, v_stats.current_streak);
 
-    for v_m in
-      select * from (
-        values
-          (7, 100), (14, 250), (30, 600), (60, 1200),
-          (100, 2500), (180, 4000), (365, 10000)
-      ) as milestones(days, xp_reward)
-    loop
-      if v_stats.current_streak >= v_m.days
-        and not (v_m.days = any(v_stats.claimed_milestones))
-      then
-        v_stats.claimed_milestones := array_append(v_stats.claimed_milestones, v_m.days);
-        v_new_milestones := array_append(v_new_milestones, v_m.days);
-        v_xp_milestone := v_xp_milestone + v_m.xp_reward;
-        v_daily.xp_bonus := v_daily.xp_bonus + v_m.xp_reward;
-      end if;
-    end loop;
+    select g.claimed_milestones, g.new_milestones, g.xp_milestone
+      into v_stats.claimed_milestones, v_new_milestones, v_xp_milestone
+    from public._grant_streak_milestones(v_stats.current_streak, v_stats.claimed_milestones) g;
+    v_daily.xp_bonus := v_daily.xp_bonus + v_xp_milestone;
   end if;
 
   v_xp_total := v_xp_min + v_xp_ep + v_xp_daily + v_xp_milestone;
@@ -1219,6 +1255,7 @@ revoke all on function
   public._slim_streak_json(jsonb),
   public._ensure_and_sync_user_stats(text),
   public._evaluate_and_grant_missions(text),
+  public._grant_streak_milestones(integer, integer[]),
   public._apply_watch_activity(text, integer, text, integer, boolean, boolean)
 from public, anon, authenticated;
 
@@ -1594,7 +1631,6 @@ declare
   v_today_lit boolean := false;
   v_xp_milestone integer := 0;
   v_new_milestones integer[] := '{}'::integer[];
-  v_m record;
   v_missions jsonb;
   v_mission_xp integer := 0;
 begin
@@ -1627,21 +1663,9 @@ begin
     v_stats.current_streak := v_stats.recoverable_streak + 1;
     v_stats.last_lit_date_wib := v_today;
 
-    for v_m in
-      select * from (
-        values
-          (7, 100), (14, 250), (30, 600), (60, 1200),
-          (100, 2500), (180, 4000), (365, 10000)
-      ) as milestones(days, xp_reward)
-    loop
-      if v_stats.current_streak >= v_m.days
-        and not (v_m.days = any(v_stats.claimed_milestones))
-      then
-        v_stats.claimed_milestones := array_append(v_stats.claimed_milestones, v_m.days);
-        v_new_milestones := array_append(v_new_milestones, v_m.days);
-        v_xp_milestone := v_xp_milestone + v_m.xp_reward;
-      end if;
-    end loop;
+    select g.claimed_milestones, g.new_milestones, g.xp_milestone
+      into v_stats.claimed_milestones, v_new_milestones, v_xp_milestone
+    from public._grant_streak_milestones(v_stats.current_streak, v_stats.claimed_milestones) g;
 
     if v_xp_milestone > 0 then
       v_stats.total_xp := least(1000000000::bigint, v_stats.total_xp + v_xp_milestone::bigint);

@@ -148,7 +148,11 @@ Tempel nilai SHA-1 (dan SHA-256) tersebut di **Firebase Console -> Project Setti
 2. Buka **Authentication -> Sign In / Providers -> Third-Party Auth -> Add Firebase**, lalu masukkan **Firebase Project ID** kamu.
 3. Buka **SQL Editor**, salin isi [supabase/schema_all.sql](supabase/schema_all.sql), ganti `'your-firebase-project-id'` dengan Firebase Project ID kamu, lalu jalankan sekali.
 4. Salin **Project URL** (`SUPABASE_URL`) dan **Publishable / anon key** (`SUPABASE_ANON_KEY`). Jangan pernah memakai `service_role` key di APK.
-5. Rincian opsional (custom media R2 Worker dan migrasi legacy Firestore) tersedia di [docs/supabase-setup.md](docs/supabase-setup.md).
+5. Opsional untuk avatar dan banner kustom (BYO Cloudflare R2 tanpa domain): aktifkan R2, deploy Worker lewat tombol berikut, isi `FIREBASE_PROJECT_ID`, daftarkan hostname `*.workers.dev` ke `public.app_media_config`, lalu tambahkan `--dart-define=MEDIA_UPLOAD_URL=https://nama-worker.akun.workers.dev` saat build Flutter. Rincian lengkap dan batas `100.000 request/hari` plan Free tanpa WAF tersedia di [workers/media-worker/README.md](workers/media-worker/README.md) dan [docs/supabase-setup.md](docs/supabase-setup.md).
+
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/omnifyproject/omnime-app/tree/main/workers/media-worker)
+
+   *(Folder `workers/media-worker` masuk ke `main` saat rilis stabil `v1.1.0`; selama pra-rilis, ganti `main` dengan `fix/high-priority-hardening` pada URL tombol.)*
 
 ### 5. Jalankan di perangkat (dengan atau tanpa backend custom)
 

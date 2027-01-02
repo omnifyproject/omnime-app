@@ -82,9 +82,12 @@ class MyStreakNotifier extends AsyncNotifier<StreakState?> {
     if (user == null || !repo.isSupabaseConfigured || deltaMinutes <= 0) {
       return null;
     }
+    final gen = _gen;
     try {
       final updated = await repo.recordWatchMinutes(user.uid, deltaMinutes);
-      if (ref.read(profileUserProvider)?.uid != user.uid) return null;
+      if (gen != _gen || ref.read(profileUserProvider)?.uid != user.uid) {
+        return null;
+      }
       if (updated.justLitToday) _lastSequence++;
       final merged = updated.copyWith(igniteSequence: _lastSequence);
       state = AsyncData(merged);
@@ -100,8 +103,11 @@ class MyStreakNotifier extends AsyncNotifier<StreakState?> {
     if (user == null || !repo.isSupabaseConfigured) {
       return null;
     }
+    final gen = _gen;
     final updated = await repo.restoreMyStreak(user.uid);
-    if (ref.read(profileUserProvider)?.uid != user.uid) return null;
+    if (gen != _gen || ref.read(profileUserProvider)?.uid != user.uid) {
+      return null;
+    }
     if (updated.restored) _lastSequence++;
     final merged = updated.copyWith(igniteSequence: _lastSequence);
     state = AsyncData(merged);
@@ -182,6 +188,7 @@ final cachedMyMissionsProvider = FutureProvider<MissionsSnapshot?>((ref) async {
 class MissionsNotifier extends AsyncNotifier<MissionsSnapshot?> {
   String? _activeUid;
   final Set<String> _shownNoticeKeys = <String>{};
+  int _gen = 0;
 
   @override
   Future<MissionsSnapshot?> build() async {
@@ -189,12 +196,17 @@ class MissionsNotifier extends AsyncNotifier<MissionsSnapshot?> {
     if (_activeUid != user?.uid) {
       _activeUid = user?.uid;
       _shownNoticeKeys.clear();
+      _gen++;
     }
     if (user == null) return null;
     final repo = ref.watch(streakRepositoryProvider);
     if (!repo.isSupabaseConfigured) return null;
+    final gen = _gen;
     final (snapshot, streak) = await repo.fetchMyMissions(user.uid);
-    if (streak != null && ref.read(profileUserProvider)?.uid == user.uid) {
+    if (gen != _gen || ref.read(profileUserProvider)?.uid != user.uid) {
+      return null;
+    }
+    if (streak != null) {
       ref.read(myStreakProvider.notifier).applyServerState(streak);
     }
     return snapshot;
@@ -219,16 +231,21 @@ class MissionsNotifier extends AsyncNotifier<MissionsSnapshot?> {
       state = const AsyncData(null);
       return null;
     }
+    final gen = _gen;
     try {
       final (snapshot, streak) = await repo.fetchMyMissions(user.uid);
-      if (ref.read(profileUserProvider)?.uid != user.uid) return null;
+      if (gen != _gen || ref.read(profileUserProvider)?.uid != user.uid) {
+        return null;
+      }
       if (streak != null) {
         ref.read(myStreakProvider.notifier).applyServerState(streak);
       }
       state = AsyncData(snapshot);
       return snapshot;
     } catch (error, stack) {
-      if (ref.read(profileUserProvider)?.uid != user.uid) return null;
+      if (gen != _gen || ref.read(profileUserProvider)?.uid != user.uid) {
+        return null;
+      }
       if (!state.hasValue) {
         state = AsyncError(error, stack);
       }

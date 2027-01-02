@@ -29,7 +29,7 @@ enum _ClearDataScope {
 }
 
 /// App settings screen with quality & timezone pickers, destructive data
-/// confirmation sheets, Firestore/cache cleanup, and legal info.
+/// confirmation sheets, cloud/cache cleanup, and legal info.
 class AppSettingsScreen extends ConsumerStatefulWidget {
   const AppSettingsScreen({super.key});
 

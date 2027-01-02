@@ -816,7 +816,6 @@ class _CinemaSpotlightCard extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      // iOS 26 Liquid Glass Save CTA synced live to Firestore
                       GestureDetector(
                         onTap: () async {
                           HapticFeedback.selectionClick();

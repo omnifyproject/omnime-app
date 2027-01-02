@@ -1,11 +1,40 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omnime/core/data/streak_repository.dart';
+import 'package:omnime/features/profile/providers/profile_providers.dart';
 import 'package:omnime/features/streak/models/mission_models.dart';
+import 'package:omnime/features/streak/models/streak_models.dart';
 import 'package:omnime/features/streak/providers/streak_providers.dart';
 import 'package:omnime/features/streak/streak_detail_screen.dart';
 import 'package:omnime/features/streak/widgets/missions_panel.dart';
 import 'package:omnime/features/streak/widgets/streak_flame.dart';
+
+class _TestUser extends Fake implements User {
+  _TestUser(this.uid);
+  @override
+  final String uid;
+}
+
+class _ControlledMissionsRepo extends StreakRepository {
+  _ControlledMissionsRepo()
+    : super(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'anon',
+      );
+
+  final pending = <Completer<(MissionsSnapshot, StreakState?)>>[];
+
+  @override
+  Future<(MissionsSnapshot, StreakState?)> fetchMyMissions(String uid) {
+    final c = Completer<(MissionsSnapshot, StreakState?)>();
+    pending.add(c);
+    return c.future;
+  }
+}
 
 void main() {
   setUp(() {
@@ -162,5 +191,77 @@ void main() {
 
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
+  });
+
+  test('MissionsNotifier guards ABA UID switch and resets notice dedupe', () async {
+    final repo = _ControlledMissionsRepo();
+    User? currentUser = _TestUser('uA');
+    final container = ProviderContainer(
+      overrides: [
+        streakRepositoryProvider.overrideWithValue(repo),
+        profileUserProvider.overrideWith((ref) => currentUser),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(myMissionsProvider, (_, _) {});
+    addTearDown(sub.close);
+    final notifier = container.read(myMissionsProvider.notifier);
+
+    const notice = CompletedMissionNotice(
+      id: 'daily_watch_10m',
+      group: MissionGroup.daily,
+      periodKey: '2027-01-01',
+      title: 'Nyalakan Api',
+      xpReward: 20,
+    );
+    expect(notifier.claimNotices(const [notice]).length, 1);
+    expect(notifier.claimNotices(const [notice]), isEmpty);
+
+    // Start in-flight refresh for uA, switch A -> null -> A, then resolve stale response.
+    final staleFuture = notifier.refresh();
+    final staleCompleter = repo.pending.last;
+    currentUser = null;
+    container.invalidate(profileUserProvider);
+    await Future<void>.delayed(Duration.zero);
+    currentUser = _TestUser('uA');
+    container.invalidate(profileUserProvider);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(notifier.claimNotices(const [notice]).length, 1);
+
+    staleCompleter.complete((
+      const MissionsSnapshot(userId: 'uA', missions: <MissionItem>[]),
+      null,
+    ));
+    expect(await staleFuture, isNull);
+  });
+
+  testWidgets('StreakDetailScreen Misi tab fits 320px at 200% text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2.0),
+            ),
+            child: child!,
+          ),
+          home: const StreakDetailScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Misi'));
+    await tester.tap(find.text('Misi'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Harian'), findsOneWidget);
   });
 }

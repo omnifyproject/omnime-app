@@ -1,9 +1,20 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
+
 const JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const UPLOAD_COOLDOWN_MS = 10_000; // 10s per-user cooldown per asset kind
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const MEDIA_PATH_RE = /^\/media\/(banners|avatars)\/([A-Za-z0-9_-]{1,128})\.webp$/;
 const ALLOWED_WEBP_CHUNKS = new Set(['VP8 ', 'VP8L', 'VP8X']);
 const MAX_WEBP_DIMENSION = 2048;
+
+const MEDIA_SECURITY_HEADERS = {
+  'Content-Type': 'image/webp',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'",
+  'Cross-Origin-Resource-Policy': 'cross-origin',
+  'Cache-Control': 'public, max-age=300, s-maxage=300',
+};
 
 const ASSET_CONFIGS = {
   '/banner': { prefix: 'banners', maxBytes: 512_000 }, // 500 KB
@@ -11,6 +22,89 @@ const ASSET_CONFIGS = {
 };
 
 let jwksCache = { keys: new Map(), expiresAt: 0, lastRefetchAt: 0 };
+
+function logEvent(event, fields = {}, level = 'log') {
+  const payload = JSON.stringify({ event, ...fields });
+  if (level === 'error') {
+    console.error(payload);
+  } else {
+    console.log(payload);
+  }
+}
+
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function parseMediaPath(pathname) {
+  const match = MEDIA_PATH_RE.exec(pathname);
+  if (!match) return null;
+  const prefix = match[1];
+  const id = match[2];
+  return { prefix, id, key: `${prefix}/${id}.webp`, tag: `media:${prefix}:${id}` };
+}
+
+function normalizeEtag(value) {
+  return value.trim().replace(/^W\//i, '');
+}
+
+function etagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const target = normalizeEtag(etag);
+  return ifNoneMatch
+    .split(',')
+    .map((part) => part.trim())
+    .some((candidate) => candidate === '*' || normalizeEtag(candidate) === target);
+}
+
+function copyMediaHeaders(sourceHeaders, includeBodyHeaders = true) {
+  const out = new Headers();
+  for (const name of [
+    'X-Content-Type-Options',
+    'Content-Security-Policy',
+    'Cross-Origin-Resource-Policy',
+    'Cache-Control',
+    'ETag',
+  ]) {
+    const val = sourceHeaders.get(name);
+    if (val) out.set(name, val);
+  }
+  if (includeBodyHeaders) {
+    const ct = sourceHeaders.get('Content-Type');
+    if (ct) out.set('Content-Type', ct);
+  }
+  return out;
+}
+
+function resolvePublicBase(env, origin) {
+  const configured = String(env.MEDIA_PUBLIC_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!configured) {
+    return { baseUrl: `${origin}/media`, isCustomDomain: false };
+  }
+  if (/\s|\\/.test(configured)) {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(configured);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    (parsed.port && parsed.port !== '443')
+  ) {
+    return null;
+  }
+  return { baseUrl: configured, isCustomDomain: true };
+}
 
 function base64UrlToBytes(input) {
   const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
@@ -43,7 +137,10 @@ async function getGoogleKey(kid) {
   if (jwksCache.expiresAt > now && now - jwksCache.lastRefetchAt < 10_000) {
     return null;
   }
-  const res = await fetch(JWKS_URL, { method: 'GET' });
+  const res = await fetch(JWKS_URL, {
+    method: 'GET',
+    signal: AbortSignal.timeout(5000),
+  });
   if (!res.ok) throw new Error('jwks_fetch_failed');
   const data = await res.json();
   if (!data || !Array.isArray(data.keys)) throw new Error('jwks_invalid');
@@ -128,6 +225,9 @@ async function verifyFirebaseIdToken(authHeader, projectId) {
     return null;
   }
   if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 60) {
+    return null;
+  }
+  if (payload.firebase?.sign_in_provider === 'anonymous') {
     return null;
   }
   return payload.sub;
@@ -257,11 +357,82 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
   });
 }
 
+export class MediaOrigin extends WorkerEntrypoint {
+  async fetch(request) {
+    if (request.method !== 'GET') {
+      return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
+    }
+    const url = new URL(request.url);
+    const parsed = parseMediaPath(url.pathname);
+    if (!parsed) {
+      return jsonResponse({ ok: false, error: 'not_found' }, 404);
+    }
+    const object = await this.env.MEDIA_BUCKET.get(parsed.key);
+    if (!object) {
+      return jsonResponse({ ok: false, error: 'not_found' }, 404, {
+        'Cache-Control': 'public, max-age=30, s-maxage=30',
+        'Cache-Tag': parsed.tag,
+      });
+    }
+    return new Response(object.body, {
+      status: 200,
+      headers: {
+        ...MEDIA_SECURITY_HEADERS,
+        'Cache-Tag': parsed.tag,
+        ETag: object.httpEtag,
+      },
+    });
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
       return jsonResponse({ ok: true, service: 'omnime-media-worker' });
+    }
+
+    if (url.pathname.startsWith('/media/')) {
+      if (resolvePublicBase(env, url.origin)?.isCustomDomain) {
+        return jsonResponse({ ok: false, error: 'not_found' }, 404);
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
+      }
+      const parsed = parseMediaPath(url.pathname);
+      if (!parsed) {
+        return jsonResponse({ ok: false, error: 'not_found' }, 404);
+      }
+      const cacheKey = `${url.origin}${url.pathname}`;
+      const subReq = new Request(cacheKey, { method: 'GET' });
+      let originRes;
+      try {
+        originRes = await ctx.exports.MediaOrigin.fetch(subReq, {
+          cf: { cacheKey },
+        });
+      } catch (err) {
+        logEvent('media_origin_failed', { asset: parsed.prefix, error: errorMessage(err) }, 'error');
+        return jsonResponse({ ok: false, error: 'storage_unavailable' }, 502);
+      }
+
+      if (originRes.status === 200 && etagMatches(request.headers.get('If-None-Match'), originRes.headers.get('ETag'))) {
+        if (originRes.body) ctx.waitUntil(originRes.body.cancel());
+        return new Response(null, {
+          status: 304,
+          headers: copyMediaHeaders(originRes.headers, false),
+        });
+      }
+      if (request.method === 'HEAD') {
+        if (originRes.body) ctx.waitUntil(originRes.body.cancel());
+        return new Response(null, {
+          status: originRes.status,
+          headers: copyMediaHeaders(originRes.headers, true),
+        });
+      }
+      return new Response(originRes.body, {
+        status: originRes.status,
+        headers: copyMediaHeaders(originRes.headers, true),
+      });
     }
 
     const assetConfig = ASSET_CONFIGS[url.pathname];
@@ -273,10 +444,8 @@ export default {
       return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
     }
 
-    const publicBase = String(env.MEDIA_PUBLIC_BASE_URL || '')
-      .trim()
-      .replace(/\/+$/, '');
-    if (!publicBase.startsWith('https://')) {
+    const publicConfig = resolvePublicBase(env, url.origin);
+    if (!publicConfig) {
       return jsonResponse({ ok: false, error: 'media_not_configured' }, 500);
     }
 
@@ -286,7 +455,8 @@ export default {
         request.headers.get('Authorization'),
         env.FIREBASE_PROJECT_ID,
       );
-    } catch {
+    } catch (err) {
+      logEvent('jwks_verify_failed', { path: url.pathname, error: errorMessage(err) }, 'error');
       return jsonResponse({ ok: false, error: 'auth_unavailable' }, 503);
     }
     if (!uid) {
@@ -294,12 +464,21 @@ export default {
     }
 
     const key = `${assetConfig.prefix}/${uid}.webp`;
+    const cacheTag = `media:${assetConfig.prefix}:${uid}`;
     if (!env.UPLOAD_RATE_LIMITER && env.ALLOW_UNBOUND_RATE_LIMIT !== 'true') {
+      logEvent('rate_limiter_unbound', { asset: assetConfig.prefix }, 'error');
       return jsonResponse({ ok: false, error: 'rate_limiter_unavailable' }, 503);
     }
     if (env.UPLOAD_RATE_LIMITER) {
-      const { success } = await env.UPLOAD_RATE_LIMITER.limit({ key });
+      let success = false;
+      try {
+        ({ success } = await env.UPLOAD_RATE_LIMITER.limit({ key }));
+      } catch (err) {
+        logEvent('rate_limiter_failed', { asset: assetConfig.prefix, error: errorMessage(err) }, 'error');
+        return jsonResponse({ ok: false, error: 'rate_limiter_unavailable' }, 503);
+      }
       if (!success) {
+        logEvent('rate_limited', { asset: assetConfig.prefix, method: request.method });
         return jsonResponse(
           { ok: false, error: 'rate_limited', retry_after: 10 },
           429,
@@ -308,8 +487,25 @@ export default {
       }
     }
 
+    const purgeMediaCache = async () => {
+      if (publicConfig.isCustomDomain || typeof ctx?.cache?.purge !== 'function') {
+        return;
+      }
+      try {
+        await ctx.cache.purge({ tags: [cacheTag] });
+      } catch (err) {
+        logEvent('cache_purge_failed', { asset: assetConfig.prefix, error: errorMessage(err) }, 'error');
+      }
+    };
+
     if (request.method === 'DELETE') {
-      await env.MEDIA_BUCKET.delete(key);
+      try {
+        await env.MEDIA_BUCKET.delete(key);
+      } catch (err) {
+        logEvent('r2_delete_failed', { asset: assetConfig.prefix, error: errorMessage(err) }, 'error');
+        return jsonResponse({ ok: false, error: 'storage_unavailable' }, 502);
+      }
+      await purgeMediaCache();
       return jsonResponse({ ok: true });
     }
 
@@ -326,7 +522,13 @@ export default {
       return jsonResponse({ ok: false, error: 'file_too_large' }, 413);
     }
 
-    const existing = await env.MEDIA_BUCKET.head(key);
+    let existing;
+    try {
+      existing = await env.MEDIA_BUCKET.head(key);
+    } catch (err) {
+      logEvent('r2_head_failed', { asset: assetConfig.prefix, error: errorMessage(err) }, 'error');
+      return jsonResponse({ ok: false, error: 'storage_unavailable' }, 502);
+    }
     const nowMs = Date.now();
     const lastUploadedAt = Number(existing?.customMetadata?.uploadedAt || '0');
     if (lastUploadedAt > 0 && nowMs - lastUploadedAt < UPLOAD_COOLDOWN_MS) {
@@ -341,7 +543,13 @@ export default {
       );
     }
 
-    const bytes = await readBodyWithCap(request, assetConfig.maxBytes);
+    let bytes;
+    try {
+      bytes = await readBodyWithCap(request, assetConfig.maxBytes);
+    } catch (err) {
+      logEvent('body_read_failed', { asset: assetConfig.prefix, error: errorMessage(err) }, 'error');
+      return jsonResponse({ ok: false, error: 'invalid_body' }, 400);
+    }
     if (!bytes) {
       return jsonResponse({ ok: false, error: 'file_too_large' }, 413);
     }
@@ -349,22 +557,30 @@ export default {
       return jsonResponse({ ok: false, error: 'invalid_webp' }, 400);
     }
 
-    await env.MEDIA_BUCKET.put(key, bytes, {
-      httpMetadata: {
-        contentType: 'image/webp',
-        cacheControl: 'public, max-age=31536000, immutable',
-      },
-      customMetadata: {
-        uploadedAt: String(nowMs),
-      },
-    });
+    try {
+      await env.MEDIA_BUCKET.put(key, bytes, {
+        httpMetadata: {
+          contentType: 'image/webp',
+          cacheControl: publicConfig.isCustomDomain
+            ? 'public, max-age=31536000, immutable'
+            : MEDIA_SECURITY_HEADERS['Cache-Control'],
+        },
+        customMetadata: {
+          uploadedAt: String(nowMs),
+        },
+      });
+    } catch (err) {
+      logEvent('r2_put_failed', { asset: assetConfig.prefix, error: errorMessage(err) }, 'error');
+      return jsonResponse({ ok: false, error: 'storage_unavailable' }, 502);
+    }
+    await purgeMediaCache();
 
     const version = nowMs;
     return jsonResponse({
       ok: true,
       key,
       version,
-      url: `${publicBase}/${key}?v=${version}`,
+      url: `${publicConfig.baseUrl}/${key}?v=${version}`,
     });
   },
 };

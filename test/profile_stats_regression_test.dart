@@ -15,7 +15,10 @@ import 'package:omnime/core/models/user_profile_models.dart';
 import 'package:omnime/features/profile/profile_view.dart';
 import 'package:omnime/features/profile/providers/profile_providers.dart';
 import 'package:omnime/features/profile/services/watch_stats_service.dart';
+import 'package:omnime/features/profile/widgets/profile_refresh.dart';
+import 'package:omnime/features/streak/models/mission_models.dart';
 import 'package:omnime/features/streak/models/streak_models.dart';
+import 'package:omnime/features/streak/providers/streak_providers.dart';
 import 'package:omnime/features/streak/widgets/streak_flame.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1066,4 +1069,71 @@ void main() {
     await store.recordWatchedGenres('u-genre-cold', ['Action']);
     expect(await store.readCachedProfileStats('u-genre-cold'), isNull);
   });
+
+  testWidgets('ProfileView pull-to-refresh also refreshes missions', (
+    tester,
+  ) async {
+    var missionFetches = 0;
+    final repo = _CountingMissionsRepo(() {
+      missionFetches++;
+      return (
+        const MissionsSnapshot(userId: 'refresh-u1', missions: <MissionItem>[]),
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            (ref) => Stream<User?>.value(_Account('refresh-u1')),
+          ),
+          userProfileRepositoryProvider.overrideWithValue(_ProfileRepository()),
+          streakRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(
+          home: Scaffold(body: ProfileView(onRequestLogout: () {})),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = missionFetches;
+
+    final refresh = tester.widget<ProfileRefresh>(
+      find.byType(ProfileRefresh),
+    );
+    await refresh.onRefresh();
+    await tester.pumpAndSettle();
+
+    expect(missionFetches, greaterThan(before));
+  });
+}
+
+class _CountingMissionsRepo extends StreakRepository {
+  _CountingMissionsRepo(this._onFetchMissions)
+    : super(
+        supabaseUrl: 'https://fixture.example.org',
+        supabaseAnonKey: 'fixture-key',
+      );
+  final (MissionsSnapshot, StreakState?) Function() _onFetchMissions;
+
+  @override
+  Future<(MissionsSnapshot, StreakState?)> fetchMyMissions(String uid) async =>
+      _onFetchMissions();
+
+  @override
+  Future<StreakState> fetchMyStreak(String uid) async =>
+      StreakState.fromSupabaseJson({'user_id': uid, 'today_wib': '2027-01-01'});
+
+  @override
+  Future<LeaderboardSnapshot> fetchLeaderboard(
+    LeaderboardMetric metric, {
+    int limit = 50,
+    String? cacheKey,
+    bool forceRefresh = false,
+  }) async => LeaderboardSnapshot(
+    metric: metric,
+    entries: const <LeaderboardEntry>[],
+    totalPublic: 0,
+    viewerUid: cacheKey,
+  );
 }

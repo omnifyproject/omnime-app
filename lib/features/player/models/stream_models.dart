@@ -323,13 +323,8 @@ class EpisodeStreamData {
         lowerUrl.contains('.mp4?');
   }
 
-  /// Appends `.m3u8` to extension-less HLS URLs.
-  ///
-  /// ExoPlayer picks its media source from the URL extension
-  /// (`Util.inferContentType`); a `/proxy/stream/<token>` URL with no extension
-  /// gets treated as progressive MP4 and fails with "None of the available
-  /// extractors could read the stream". Server-side HLS URLs already carry the
-  /// suffix, this is the safety net for cached payloads.
+  /// Appends `.m3u8` to extension-less HLS URLs so ExoPlayer selects HLS
+  /// instead of failing as progressive MP4 (`Util.inferContentType`).
   static String withHlsUrlSuffix(String url, {String? mimeType}) {
     final mime = (mimeType ?? '').toLowerCase();
     final looksHls = mime.contains('mpegurl') || mime.contains('hls');
@@ -1188,8 +1183,7 @@ class StreamPlayerArgs {
   final String? adoptedQuality;
 }
 
-/// Active state for `08b / Mode Popup (Floating PiP)` (`4294973461`) floating
-/// above `HomeShell` so users can keep watching while browsing Home/Schedule/Movies.
+/// Active in-app Floating PiP session owning the handed-off video state.
 class FloatingPipSession {
   const FloatingPipSession({
     required this.animeId,

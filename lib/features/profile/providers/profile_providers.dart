@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/auth/auth_service.dart';
+import '../../../core/data/supabase_client_helper.dart';
 import '../../../core/data/user_profile_repository.dart';
 import '../../../core/models/user_profile_models.dart';
 import '../../../core/network/network_status_provider.dart';
@@ -51,7 +51,7 @@ String formatRelativeSyncTime(DateTime? timestamp, {DateTime? now}) {
 
 class CloudSyncNotifier extends Notifier<CloudSyncState> {
   static String _lastSyncKeyFor(String uid) =>
-      'omnime_last_synced_ms_v1_${base64Url.encode(utf8.encode(uid))}';
+      accountCacheKey('omnime_last_synced_ms_v1', uid);
 
   @override
   CloudSyncState build() {

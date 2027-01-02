@@ -34,6 +34,14 @@ class CompletedMissionNotice {
       xpReward: ((json['xp_reward'] as num?)?.toInt() ?? 0).clamp(0, 10000),
     );
   }
+
+  static List<CompletedMissionNotice> listFromJson(dynamic raw) =>
+      <CompletedMissionNotice>[
+        if (raw is List)
+          for (final item in raw)
+            if (item is Map)
+              CompletedMissionNotice.fromJson(asStringMap(item)),
+      ];
 }
 
 class MissionItem {
@@ -134,12 +142,7 @@ class MissionsSnapshot {
           for (final item in rawMissions)
             if (item is Map) MissionItem.fromJson(asStringMap(item)),
       ],
-      completedNow: <CompletedMissionNotice>[
-        if (rawCompleted is List)
-          for (final item in rawCompleted)
-            if (item is Map)
-              CompletedMissionNotice.fromJson(asStringMap(item)),
-      ],
+      completedNow: CompletedMissionNotice.listFromJson(rawCompleted),
       isMockData: false,
     );
   }

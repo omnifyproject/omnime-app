@@ -1401,7 +1401,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
 
-              // Scrim gradients when HUD controls are visible
               IgnorePointer(
                 ignoring: !_controlsVisible,
                 child: AnimatedOpacity(
@@ -1432,7 +1431,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
 
-              // Double-tap seek ripple (Host)
               Positioned.fill(
                 child: PlayerDoubleTapSeekOverlay(
                   isForward: _doubleTapForward,
@@ -1443,7 +1441,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                 ),
               ),
 
-              // Brightness & Volume vertical gesture HUD
               Positioned.fill(
                 child: PlayerGestureHudOverlay(
                   brightness: _brightness,
@@ -1453,7 +1450,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                 ),
               ),
 
-              // Hold 2x Speed pill (Host)
               Positioned(
                 top: _isLandscape ? 18 : 12,
                 left: 0,
@@ -1465,7 +1461,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                 ),
               ),
 
-              // Buffering / Episode Switch Liquid Glass HUD
               if (isBufferingUi)
                 Center(
                   child: PlayerBufferingHud(
@@ -1478,7 +1473,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
 
-              // Quality Hot-Swap Liquid Glass HUD
               if (_isSwitchingQuality)
                 Center(
                   child: PlayerResolutionSwitchHud(
@@ -1491,7 +1485,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
 
-              // Error Liquid Glass HUD with Retry & Switch Quality
               if (_streamError != null)
                 Center(
                   child: PlayerStreamErrorHud(
@@ -1503,7 +1496,6 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
 
-              // Top Bar (Back, Title, Sleep Timer, PiP, 1x for Host, Gear)
               if (_controlsVisible && !_isScreenLocked)
                 Positioned(
                   top: _isLandscape ? 14 : 10,

@@ -22,9 +22,7 @@ import '../providers/player_providers.dart';
 import '../stream_player_screen.dart';
 import 'player_stage_huds.dart';
 
-/// Global draggable 16:9 Floating PiP mini-player (`08b / Mode Popup`) mounted
-/// above all routes so video & audio keep playing smoothly across Detail, Search,
-/// Home, Schedule, Movies, and Profile.
+/// Global draggable Floating PiP overlay mounted above app routes.
 class FloatingPipOverlay extends ConsumerStatefulWidget {
   const FloatingPipOverlay({super.key});
 
@@ -164,8 +162,7 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
       );
       return;
     }
-    // When mounted in MaterialApp.router.builder (above Navigator), use goRouterProvider directly.
-    // Run on next microtask/frame if called synchronously during an Activity PiP resize transition.
+    // Mounted above Navigator in MaterialApp.router.builder, so use goRouterProvider directly.
     final router = ref.read(goRouterProvider);
     router.push(targetPath, extra: args);
   }
@@ -248,7 +245,6 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
           ],
         );
 
-        // Inside OS System PiP window: render full-bleed video + subtle bottom progress strip
         if (inSystemPip) {
           return Positioned.fill(
             child: Material(
@@ -338,7 +334,6 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                   fit: StackFit.expand,
                   children: [
                     videoOrBannerSurface,
-                    // Top bar: EP badge + OS PiP + Expand + Close
                     Positioned(
                       top: 7,
                       left: 8,
@@ -384,7 +379,6 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                         ],
                       ),
                     ),
-                    // Center iOS 26 Liquid Glass Play/Pause Orb
                     Center(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -419,7 +413,6 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                         ),
                       ),
                     ),
-                    // Bottom title + live timecode
                     Positioned(
                       left: 8,
                       right: 8,
@@ -455,7 +448,6 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                         ],
                       ),
                     ),
-                    // Thin progress bar along bottom edge
                     Positioned(
                       left: 0,
                       right: 0,

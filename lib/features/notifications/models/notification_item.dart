@@ -17,7 +17,7 @@ enum NotificationFilterTab {
 }
 
 /// Real-data notification entry synthesized from live `/anime/latest`,
-/// `/anime/donghua`, `/anime/schedule`, `/anime/movies`, and Firestore bookmarks.
+/// `/anime/donghua`, `/anime/schedule`, `/anime/movies`, and saved bookmarks.
 class OmnimeNotificationItem {
   const OmnimeNotificationItem({
     required this.id,

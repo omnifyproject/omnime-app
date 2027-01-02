@@ -5,53 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/data/home_cache_store.dart';
+import '../../../core/data/supabase_client_helper.dart';
 import '../../../core/models/user_profile_models.dart';
-
-/// Unconfirmed increments live only for this process. Do not retry inside a
-/// failed Firestore call; the next progress checkpoint can retry the same UID.
-class WatchMinuteBuffer {
-  final _pending = <String, int>{};
-  final _writing = <String>{};
-
-  Future<void> flush(
-    String uid,
-    int minutes,
-    Future<void> Function(int) send,
-  ) async {
-    if (uid.isEmpty) return;
-    if (minutes > 0) _pending[uid] = (_pending[uid] ?? 0) + minutes;
-    if (!_pending.containsKey(uid) || !_writing.add(uid)) return;
-    try {
-      while (_pending.containsKey(uid)) {
-        final batch = _pending[uid]!.clamp(1, 1440);
-        try {
-          await send(batch);
-        } on Exception {
-          return;
-        } on StateError {
-          return;
-        }
-        final remaining = _pending[uid]! - batch;
-        if (remaining == 0) {
-          _pending.remove(uid);
-        } else {
-          _pending[uid] = remaining;
-        }
-      }
-    } finally {
-      _writing.remove(uid);
-    }
-  }
-}
 
 /// Persists lightweight local genre watch counts (100% on-device, zero API calls).
 class WatchStatsService {
   WatchStatsService._();
 
-  static final completedMinutes = WatchMinuteBuffer();
+  static String _legacyCountsKey(String uid) =>
+      'omnime_genre_watch_counts_v2:${uid.trim()}';
 
-  // The legacy device-wide key has no reliable owner and cannot be migrated.
-  static String _countsKey(String uid) => 'omnime_genre_watch_counts_v2:$uid';
+  static String _countsKey(String uid) =>
+      accountCacheKey('omnime_genre_watch_counts_v2', uid);
   static final _recordedSessionAnimeIds = <(String, String)>{};
   static final _syncedFirestoreAnimeIds = <(String, String)>{};
   static final _changes = StreamController<String>.broadcast();
@@ -80,7 +45,9 @@ class WatchStatsService {
 
   static Map<String, int> _readCounts(SharedPreferences prefs, String uid) {
     try {
-      final raw = prefs.getString(_countsKey(uid));
+      final raw =
+          prefs.getString(_countsKey(uid)) ??
+          prefs.getString(_legacyCountsKey(uid));
       if (raw == null || raw.trim().isEmpty) return const <String, int>{};
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return const <String, int>{};
@@ -213,7 +180,7 @@ class LocalWatchBackup {
       animeId.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
   static String _keyPrefixFor(String uid) =>
-      'omnime_wp_bak_v1_${base64Url.encode(utf8.encode(uid.trim()))}:';
+      '${accountCacheKey('omnime_wp_bak_v1', uid)}:';
 
   static String _keyFor(String uid, String animeId) =>
       '${_keyPrefixFor(uid)}${_safeAnimeKey(animeId)}';

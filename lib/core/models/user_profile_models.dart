@@ -219,46 +219,6 @@ class SavedAnimeEntry {
           DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
-
-  static String _clampRequired(String? raw, int maxLen, String fallback) {
-    final trimmed = raw?.trim() ?? '';
-    final effective = trimmed.isEmpty ? fallback : trimmed;
-    return effective.length > maxLen
-        ? effective.substring(0, maxLen)
-        : effective;
-  }
-
-  static String? _clampNullable(String? raw, int maxLen) {
-    final trimmed = raw?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    return trimmed.length > maxLen ? trimmed.substring(0, maxLen) : trimmed;
-  }
-
-  static List<String> _sanitizeGenres(Iterable<String> raw) {
-    final result = <String>[];
-    for (final entry in raw) {
-      final clean = entry.trim();
-      if (clean.isEmpty) continue;
-      result.add(clean.length > 64 ? clean.substring(0, 64) : clean);
-      if (result.length >= 20) break;
-    }
-    return result;
-  }
-
-  Map<String, dynamic> toSanitizedMap() {
-    return <String, dynamic>{
-      'anime_id': _clampRequired(id, 200, 'item'),
-      'title': _clampRequired(title, 300, 'Tanpa Judul'),
-      'poster_url': posterUrl,
-      'type': _clampRequired(type, 50, 'TV'),
-      'status': _clampRequired(status, 50, 'Ongoing'),
-      'rating': _clampNullable(rating, 20),
-      'genres': _sanitizeGenres(genres),
-      'views': views.clamp(0, 2000000000),
-      'current_episode': currentEpisode?.clamp(0, 100000),
-      'saved_at': savedAt.toUtc().toIso8601String(),
-    };
-  }
 }
 
 /// Active continue-watching progress stored in Supabase `public.watch_progress`.

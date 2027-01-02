@@ -180,14 +180,71 @@ void main() {
         ),
         isNull,
       );
+      expect(
+        sanitizePublicHttpsUrl(r'https://media.omnifylabs.id\evil.webp'),
+        isNull,
+      );
+      expect(
+        sanitizePublicHttpsUrl('https://user:pass@media.omnifylabs.id/a.webp'),
+        isNull,
+      );
+      expect(
+        sanitizePublicHttpsUrl('https://media.omnifylabs.id:8443/a.webp'),
+        isNull,
+      );
+      expect(
+        sanitizePublicHttpsUrl('https://media.omnifylabs.id/a\n.webp'),
+        isNull,
+      );
     });
 
-    test('isManagedAvatarUrl ignores Google photos and unrelated paths', () {
+    test('PublicProfile defaults to private opt-in', () {
+      const profile = PublicProfile(userId: 'uid_1', displayName: 'Test');
+      expect(profile.isPublic, isFalse);
+      expect(profile.toUpsertPayload()['is_public'], isFalse);
+    });
+
+    test('isManagedAvatarUrl ignores Google photos and validates /media/avatars/ host', () {
       expect(
         PublicProfileRepository.isManagedAvatarUrl(
           'https://media.omnifylabs.id/avatars/u1.webp?v=1',
         ),
         isTrue,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://media.omnifylabs.id/avatars/u1.webp?v=1',
+          mediaUploadUrl: 'https://upload.omnifylabs.id',
+        ),
+        isTrue,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://attacker.example/avatars/u1.webp',
+          mediaPublicBaseUrl: 'https://media.omnifylabs.id',
+        ),
+        isFalse,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://worker-a.dev.workers.dev/media/avatars/u1.webp?v=1',
+          mediaUploadUrl: 'https://worker-a.dev.workers.dev',
+        ),
+        isTrue,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://attacker.example/media/avatars/u1.webp',
+          mediaUploadUrl: 'https://worker-a.dev.workers.dev',
+        ),
+        isFalse,
+      );
+      expect(
+        PublicProfileRepository.isManagedAvatarUrl(
+          'https://worker-a.dev.workers.dev/media/avatars/u1.webp',
+          mediaUploadUrl: '',
+        ),
+        isFalse,
       );
       expect(
         PublicProfileRepository.isManagedAvatarUrl(

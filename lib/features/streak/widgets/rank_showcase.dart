@@ -36,6 +36,13 @@ class RankShowcase extends StatelessWidget {
     final order = count == 1
         ? const [0]
         : (count == 2 ? const [1, 0] : const [1, 0, 2]);
+    final fallbackBanner = Image.asset(
+      leaderAssetBanner,
+      fit: BoxFit.cover,
+      alignment: const Alignment(0, -.34),
+      cacheWidth: 760,
+      excludeFromSemantics: true,
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
       child: Stack(
@@ -47,28 +54,10 @@ class RankShowcase extends StatelessWidget {
                     memCacheWidth: 760,
                     fit: BoxFit.cover,
                     alignment: const Alignment(0, -.34),
-                    placeholder: (_, _) => Image.asset(
-                      'assets/images/collage/c_3.jpg',
-                      fit: BoxFit.cover,
-                      alignment: const Alignment(0, -.34),
-                      cacheWidth: 760,
-                      excludeFromSemantics: true,
-                    ),
-                    errorWidget: (_, _, _) => Image.asset(
-                      'assets/images/collage/c_3.jpg',
-                      fit: BoxFit.cover,
-                      alignment: const Alignment(0, -.34),
-                      cacheWidth: 760,
-                      excludeFromSemantics: true,
-                    ),
+                    placeholder: (_, _) => fallbackBanner,
+                    errorWidget: (_, _, _) => fallbackBanner,
                   )
-                : Image.asset(
-                    leaderAssetBanner,
-                    fit: BoxFit.cover,
-                    alignment: const Alignment(0, -.34),
-                    cacheWidth: 760,
-                    excludeFromSemantics: true,
-                  ),
+                : fallbackBanner,
           ),
           Positioned.fill(
             child: DecoratedBox(
@@ -133,6 +122,15 @@ class _Finalist extends StatelessWidget {
     ][rank - 1];
     final name = member.isCurrentUser ? 'Kamu' : member.name;
     final score = byDays ? '${member.streakDays} hari' : 'Lv. ${member.level}';
+    final fallbackAvatar = ColoredBox(
+      color: Color(member.avatarColorValue),
+      child: Center(
+        child: Text(
+          member.initials.isEmpty ? 'O' : member.initials,
+          style: ink(rank == 1 ? 26 : 20),
+        ),
+      ),
+    );
     final portrait = Stack(
       clipBehavior: Clip.none,
       alignment: Alignment.bottomCenter,
@@ -155,40 +153,10 @@ class _Finalist extends StatelessWidget {
                                   imageUrl: member.avatarUrl!,
                                   memCacheWidth: 320,
                                   fit: BoxFit.cover,
-                                  placeholder: (_, _) => ColoredBox(
-                                    color: Color(member.avatarColorValue),
-                                    child: Center(
-                                      child: Text(
-                                        member.initials.isEmpty
-                                            ? 'O'
-                                            : member.initials,
-                                        style: ink(rank == 1 ? 26 : 20),
-                                      ),
-                                    ),
-                                  ),
-                                  errorWidget: (_, _, _) => ColoredBox(
-                                    color: Color(member.avatarColorValue),
-                                    child: Center(
-                                      child: Text(
-                                        member.initials.isEmpty
-                                            ? 'O'
-                                            : member.initials,
-                                        style: ink(rank == 1 ? 26 : 20),
-                                      ),
-                                    ),
-                                  ),
+                                  placeholder: (_, _) => fallbackAvatar,
+                                  errorWidget: (_, _, _) => fallbackAvatar,
                                 )
-                              : ColoredBox(
-                                  color: Color(member.avatarColorValue),
-                                  child: Center(
-                                    child: Text(
-                                      member.initials.isEmpty
-                                          ? 'O'
-                                          : member.initials,
-                                      style: ink(rank == 1 ? 26 : 20),
-                                    ),
-                                  ),
-                                ),
+                              : fallbackAvatar,
                         )
                       : Image.asset(
                           portraitPath(member),

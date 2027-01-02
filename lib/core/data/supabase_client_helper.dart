@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -38,9 +40,49 @@ Map<String, String> buildSupabaseHeaders({
   'Prefer': ?prefer,
 };
 
-/// Converts a dynamic map into a `Map<String, dynamic>`.
 Map<String, dynamic> asStringMap(Map<dynamic, dynamic> raw) =>
     raw.map((k, v) => MapEntry(k.toString(), v));
+
+String encodeAccountKey(String uid) => base64Url.encode(utf8.encode(uid.trim()));
+
+String accountCacheKey(String prefix, String uid) =>
+    '${prefix}_${encodeAccountKey(uid)}';
+
+/// Rejects non-HTTPS, >512 chars, whitespace, and control chars to match Postgres `CHECK`s.
+String? sanitizeWatchHttpsUrl(String? rawUrl, {int maxLen = 512}) {
+  final trimmed = rawUrl?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  if (trimmed.length > maxLen ||
+      trimmed.contains(RegExp(r'\s')) ||
+      RegExp(r'[\x00-\x1f\x7f]').hasMatch(trimmed)) {
+    return null;
+  }
+  if (!trimmed.startsWith('https://')) return null;
+  return trimmed;
+}
+
+String clampRequiredText(String? raw, int maxLen, String fallback) {
+  final trimmed = raw?.trim() ?? '';
+  final effective = trimmed.isEmpty ? fallback : trimmed;
+  return effective.length > maxLen ? effective.substring(0, maxLen) : effective;
+}
+
+String? clampNullableText(String? raw, int maxLen) {
+  final trimmed = raw?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  return trimmed.length > maxLen ? trimmed.substring(0, maxLen) : trimmed;
+}
+
+List<String> sanitizeGenres(Iterable<String> raw) {
+  final out = <String>[];
+  for (final entry in raw) {
+    final clean = entry.trim();
+    if (clean.isEmpty) continue;
+    out.add(clean.length > 64 ? clean.substring(0, 64) : clean);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
 
 /// Sends an authenticated request and retries once with a refreshed token on 401.
 /// Returns `null` when no token is available.

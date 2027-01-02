@@ -136,7 +136,6 @@ class _StreakIgnitionOverlayState extends State<_StreakIgnitionOverlay>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Blurred underlying screen instead of opaque pitch-black backdrop.
             BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
               child: DecoratedBox(
@@ -155,7 +154,6 @@ class _StreakIgnitionOverlayState extends State<_StreakIgnitionOverlay>
               ),
             ),
 
-            // Clean spark burst across viewport.
             AnimatedBuilder(
               animation: Listenable.merge([_introController, _emberController]),
               builder: (context, _) {
@@ -336,7 +334,6 @@ class _CelebrationSparksPainter extends CustomPainter {
     final cx = size.width * 0.5;
     final cy = size.height * 0.40;
 
-    // Expanding shock ring.
     if (intro > 0.05 && intro < 0.78) {
       final k = ((intro - 0.05) / 0.73).clamp(0.0, 1.0);
       final ease = Curves.easeOutCubic.transform(k);
@@ -350,7 +347,6 @@ class _CelebrationSparksPainter extends CustomPainter {
       );
     }
 
-    // Crisp radial ember burst.
     if (intro > 0.08 && intro < 0.96) {
       final k = ((intro - 0.08) / 0.88).clamp(0.0, 1.0);
       final ease = Curves.easeOutQuart.transform(k);
@@ -379,7 +375,6 @@ class _CelebrationSparksPainter extends CustomPainter {
       }
     }
 
-    // Subtle rising ambient sparks.
     const driftCount = 18;
     for (var i = 0; i < driftCount; i++) {
       final seed = i * 3.1;

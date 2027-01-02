@@ -35,15 +35,8 @@ final class WatchSyncException<T> implements Exception {
       'Watch sync failed for $collection (${status ?? 'unavailable'})';
 }
 
-/// Lightweight PostgREST client for high-frequency user watch data
-/// (`saved_anime`, `watch_progress`, `watch_history`) stored in Supabase
-/// Postgres and authenticated with Firebase Auth ID Tokens (Supabase
-/// Third-Party Auth).
-///
-/// Strict No-Image Policy:
-/// - Never uploads images or uses Supabase Storage.
-/// - `poster_url` and `banner_url` are strictly validated to be short HTTPS
-///   URLs (`<= 512` chars, no whitespace, no `data:`/base64).
+/// PostgREST client for user watch tables authenticated with Firebase ID tokens.
+/// Stores short HTTPS URLs only, never image bytes or Supabase Storage uploads.
 class SupabaseWatchStore {
   SupabaseWatchStore({
     required String baseUrl,
@@ -117,7 +110,7 @@ class SupabaseWatchStore {
       <String, StreamController<UserProfileStats?>>{};
 
   static String _statsCacheKeyFor(String uid) =>
-      'omnime_profile_stats_v1_${base64Url.encode(utf8.encode(uid))}';
+      accountCacheKey('omnime_profile_stats_v1', uid);
 
   List<CompletedMissionNotice> takeCompletionMissions(String uid) =>
       _completionMissions.remove(uid) ?? const <CompletedMissionNotice>[];
@@ -131,42 +124,9 @@ class SupabaseWatchStore {
     return store.isConfigured ? store : null;
   }
 
-  /// Strict URL sanitizer matching Postgres `CHECK` constraints:
-  /// only HTTPS URLs `<= 512` chars with zero whitespace (blocks `data:image`,
-  /// base64 blobs, `http://`, and local paths).
-  static String? sanitizeHttpsUrl(String? rawUrl) {
-    final trimmed = rawUrl?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    if (trimmed.length > maxPosterUrlLength) return null;
-    if (trimmed.contains(RegExp(r'\s'))) return null;
-    if (!trimmed.startsWith('https://')) return null;
-    return trimmed;
-  }
-
-  static String _clampRequiredText(String? raw, int maxLen, String fallback) {
-    final trimmed = raw?.trim() ?? '';
-    final effective = trimmed.isEmpty ? fallback : trimmed;
-    return effective.length > maxLen
-        ? effective.substring(0, maxLen)
-        : effective;
-  }
-
-  static String? _clampNullableText(String? raw, int maxLen) {
-    final trimmed = raw?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    return trimmed.length > maxLen ? trimmed.substring(0, maxLen) : trimmed;
-  }
-
-  static List<String> _sanitizeGenres(Iterable<String> raw) {
-    final out = <String>[];
-    for (final entry in raw) {
-      final clean = entry.trim();
-      if (clean.isEmpty) continue;
-      out.add(clean.length > 64 ? clean.substring(0, 64) : clean);
-      if (out.length >= 20) break;
-    }
-    return out;
-  }
+  /// Delegates to [sanitizeWatchHttpsUrl] (matching Postgres `<= 512` HTTPS `CHECK`s).
+  static String? sanitizeHttpsUrl(String? rawUrl) =>
+      sanitizeWatchHttpsUrl(rawUrl, maxLen: maxPosterUrlLength);
 
   Future<Response<dynamic>?> _request(
     String method,
@@ -200,9 +160,7 @@ class SupabaseWatchStore {
       res.statusCode! >= 200 &&
       res.statusCode! < 300;
 
-  // ---------------------------------------------------------------------------
   // Saved Anime (`public.saved_anime`)
-  // ---------------------------------------------------------------------------
 
   Future<List<T>> _readList<T>(
     String uid,
@@ -322,12 +280,12 @@ class SupabaseWatchStore {
     final safePoster = sanitizeHttpsUrl(item.posterUrl);
     final entry = SavedAnimeEntry(
       id: docId,
-      title: _clampRequiredText(item.title, 300, 'Tanpa Judul'),
+      title: clampRequiredText(item.title, 300, 'Tanpa Judul'),
       posterUrl: safePoster,
-      type: _clampRequiredText(item.type, 50, 'TV'),
-      status: _clampRequiredText(item.status, 50, 'Ongoing'),
-      rating: _clampNullableText(item.rating, 20),
-      genres: _sanitizeGenres(item.genres),
+      type: clampRequiredText(item.type, 50, 'TV'),
+      status: clampRequiredText(item.status, 50, 'Ongoing'),
+      rating: clampNullableText(item.rating, 20),
+      genres: sanitizeGenres(item.genres),
       views: item.views.clamp(0, 2000000000),
       currentEpisode: item.currentEpisode?.clamp(0, 100000),
       savedAt: now.toLocal(),
@@ -379,9 +337,7 @@ class SupabaseWatchStore {
     _emitSaved(uid, const <SavedAnimeEntry>[]);
   }
 
-  // ---------------------------------------------------------------------------
   // Watch Progress (`public.watch_progress`)
-  // ---------------------------------------------------------------------------
 
   StreamController<List<WatchProgressEntry>> _progressControllerFor(
     String uid,
@@ -498,11 +454,11 @@ class SupabaseWatchStore {
         ? WatchProgressEntry.fromSupabaseJson(payload)
         : WatchProgressEntry(
             animeId: docId,
-            title: _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+            title: clampRequiredText(entry.title, 300, 'Tanpa Judul'),
             posterUrl: sanitizeHttpsUrl(entry.posterUrl),
             bannerUrl: sanitizeHttpsUrl(entry.bannerUrl),
             episodeNumber: episode,
-            episodeLabel: _clampRequiredText(
+            episodeLabel: clampRequiredText(
               entry.episodeLabel,
               100,
               episode > 0 ? 'EP $episode' : 'Movie',
@@ -535,9 +491,7 @@ class SupabaseWatchStore {
     return saved.revision;
   }
 
-  // ---------------------------------------------------------------------------
   // Watch History (`public.watch_history`)
-  // ---------------------------------------------------------------------------
 
   StreamController<List<WatchHistoryEntry>> _historyControllerFor(String uid) =>
       _historyControllers.putIfAbsent(
@@ -612,10 +566,10 @@ class SupabaseWatchStore {
     final entry = WatchHistoryEntry(
       id: entryId,
       animeId: docId,
-      title: _clampRequiredText(title, 300, 'Tanpa Judul'),
+      title: clampRequiredText(title, 300, 'Tanpa Judul'),
       posterUrl: sanitizeHttpsUrl(posterUrl),
       episodeNumber: safeEp,
-      episodeLabel: _clampRequiredText(
+      episodeLabel: clampRequiredText(
         episodeLabel,
         100,
         safeEp > 0 ? 'Ep $safeEp' : 'Movie',
@@ -669,20 +623,13 @@ class SupabaseWatchStore {
     final retired = (result['retired_revision'] as num?)?.toInt();
     final rawStreak = result['streak'];
     final rawMissions = rawStreak is Map ? rawStreak['completed_missions'] : null;
-    if (rawMissions is List && rawMissions.isNotEmpty) {
+    final notices = CompletedMissionNotice.listFromJson(rawMissions);
+    if (notices.isNotEmpty) {
       final bucket = _completionMissions.putIfAbsent(
         uid,
         () => <CompletedMissionNotice>[],
       );
-      for (final item in rawMissions) {
-        if (item is Map) {
-          bucket.add(
-            CompletedMissionNotice.fromJson(
-              item.map((k, v) => MapEntry(k.toString(), v)),
-            ),
-          );
-        }
-      }
+      bucket.addAll(notices);
       if (bucket.length > 30) {
         bucket.removeRange(0, bucket.length - 30);
       }
@@ -706,9 +653,7 @@ class SupabaseWatchStore {
     _emitHistory(uid, const <WatchHistoryEntry>[]);
   }
 
-  // ---------------------------------------------------------------------------
   // Profile Aggregate Stats (`public.user_stats` RPCs)
-  // ---------------------------------------------------------------------------
 
   StreamController<UserProfileStats?> _statsControllerFor(String uid) =>
       _statsControllers.putIfAbsent(
@@ -910,12 +855,12 @@ class SupabaseWatchStore {
 
   Map<String, dynamic> _savedRow(SavedAnimeEntry entry) => <String, dynamic>{
     'anime_id': entry.id,
-    'title': _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+    'title': clampRequiredText(entry.title, 300, 'Tanpa Judul'),
     'poster_url': sanitizeHttpsUrl(entry.posterUrl),
-    'type': _clampRequiredText(entry.type, 50, 'TV'),
-    'status': _clampRequiredText(entry.status, 50, 'Ongoing'),
-    'rating': _clampNullableText(entry.rating, 20),
-    'genres': _sanitizeGenres(entry.genres),
+    'type': clampRequiredText(entry.type, 50, 'TV'),
+    'status': clampRequiredText(entry.status, 50, 'Ongoing'),
+    'rating': clampNullableText(entry.rating, 20),
+    'genres': sanitizeGenres(entry.genres),
     'views': entry.views.clamp(0, 2000000000),
     'current_episode': entry.currentEpisode?.clamp(0, 100000),
     'saved_at': entry.savedAt.toUtc().toIso8601String(),
@@ -926,11 +871,11 @@ class SupabaseWatchStore {
     final episode = entry.episodeNumber.clamp(0, 100000);
     return <String, dynamic>{
       'anime_id': entry.animeId,
-      'title': _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+      'title': clampRequiredText(entry.title, 300, 'Tanpa Judul'),
       'poster_url': sanitizeHttpsUrl(entry.posterUrl),
       'banner_url': sanitizeHttpsUrl(entry.bannerUrl),
       'episode_number': episode,
-      'episode_label': _clampRequiredText(
+      'episode_label': clampRequiredText(
         entry.episodeLabel,
         100,
         episode > 0 ? 'EP $episode' : 'Movie',
@@ -946,10 +891,10 @@ class SupabaseWatchStore {
     return <String, dynamic>{
       'entry_id': entry.id,
       'anime_id': entry.animeId,
-      'title': _clampRequiredText(entry.title, 300, 'Tanpa Judul'),
+      'title': clampRequiredText(entry.title, 300, 'Tanpa Judul'),
       'poster_url': sanitizeHttpsUrl(entry.posterUrl),
       'episode_number': episode,
-      'episode_label': _clampRequiredText(
+      'episode_label': clampRequiredText(
         entry.episodeLabel,
         100,
         episode > 0 ? 'EP $episode' : 'Movie',

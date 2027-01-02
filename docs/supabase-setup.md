@@ -6,10 +6,10 @@ Mulai `v1.1.x`, **Firebase hanya dipakai untuk Auth (Google Sign-In / JWT) dan F
 
 1. Di **Supabase Dashboard -> Authentication -> Sign In / Providers -> Third-Party Auth -> Add Firebase**, masukkan **Firebase Project ID** kamu.
 2. Buka [supabase/schema_all.sql](../supabase/schema_all.sql), ganti `'your-firebase-project-id'` dengan Firebase Project ID milikmu, lalu jalankan sekali di **SQL Editor** (aman dijalankan ulang / idempotent).
-3. *(Opsional)* Jika kamu men-deploy template Cloudflare R2 Media Worker (`workers/media-worker/`) untuk avatar/banner kustom, daftarkan domain custom R2 milikmu:
+3. *(Opsional)* Jika kamu men-deploy template Cloudflare R2 Media Worker (`workers/media-worker/`) untuk avatar/banner kustom, daftarkan hostname Worker (`*.workers.dev` untuk mode zero-domain, atau custom domain R2 milikmu bila dipakai):
    ```sql
    update public.app_media_config
-   set allowed_media_hosts = array['media.domainkamu.com']
+   set allowed_media_hosts = array['nama-worker.akun.workers.dev']
    where id = 1;
    ```
 4. Build APK dengan `SUPABASE_URL` HTTPS dan `SUPABASE_ANON_KEY` (publishable/anon key saja, **jangan pernah memasukkan `service_role` key**):
@@ -17,7 +17,7 @@ Mulai `v1.1.x`, **Firebase hanya dipakai untuk Auth (Google Sign-In / JWT) dan F
    flutter build apk --release \
      --dart-define=SUPABASE_URL=https://xxxx.supabase.co \
      --dart-define=SUPABASE_ANON_KEY=sb_publishable_xxxx \
-     --dart-define=MEDIA_UPLOAD_URL=https://upload.domainkamu.com
+     --dart-define=MEDIA_UPLOAD_URL=https://nama-worker.akun.workers.dev
    ```
 
 Tanpa `--dart-define=ENABLE_LEGACY_FIRESTORE_MIGRATION=true` (default **`false`**), akun baru langsung memanggil `claim_watch_migration(uid, false)` dan berstatus `ready` tanpa satu pun panggilan ke Firestore.

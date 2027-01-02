@@ -48,6 +48,9 @@ class PublicProfileRepository {
   static const String _envMediaUploadUrl = String.fromEnvironment(
     'MEDIA_UPLOAD_URL',
   );
+  static const String _envMediaPublicBaseUrl = String.fromEnvironment(
+    'MEDIA_PUBLIC_BASE_URL',
+  );
 
   static const int maxBannerBytes = 512000; // 500 KB
   static const int maxAvatarBytes = 153600; // 150 KB
@@ -84,7 +87,7 @@ class PublicProfileRepository {
       );
 
   static String _cacheKeyFor(String uid) =>
-      'omnime_public_profile_v1_${base64Url.encode(utf8.encode(uid))}';
+      accountCacheKey('omnime_public_profile_v1', uid);
 
   Future<PublicProfile?> readCachedProfile(String userId) async {
     final cleanId = userId.trim();
@@ -95,9 +98,7 @@ class PublicProfileRepository {
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
-      final parsed = PublicProfile.fromSupabaseJson(
-        decoded.map((k, v) => MapEntry(k.toString(), v)),
-      );
+      final parsed = PublicProfile.fromSupabaseJson(asStringMap(decoded));
       return parsed.userId == cleanId ? parsed : null;
     } catch (_) {
       return null;
@@ -142,7 +143,7 @@ class PublicProfileRepository {
     final data = res.data;
     if (data is List && data.isNotEmpty && data.first is Map) {
       final parsed = PublicProfile.fromSupabaseJson(
-        (data.first as Map).map((k, v) => MapEntry(k.toString(), v)),
+        asStringMap(data.first as Map),
       );
       await writeCachedProfile(parsed);
       return parsed;
@@ -184,13 +185,9 @@ class PublicProfileRepository {
     final data = res.data;
     PublicProfile saved = profile;
     if (data is List && data.isNotEmpty && data.first is Map) {
-      saved = PublicProfile.fromSupabaseJson(
-        (data.first as Map).map((k, v) => MapEntry(k.toString(), v)),
-      );
+      saved = PublicProfile.fromSupabaseJson(asStringMap(data.first as Map));
     } else if (data is Map) {
-      saved = PublicProfile.fromSupabaseJson(
-        data.map((k, v) => MapEntry(k.toString(), v)),
-      );
+      saved = PublicProfile.fromSupabaseJson(asStringMap(data));
     }
     await writeCachedProfile(saved);
     return saved;
@@ -200,7 +197,21 @@ class PublicProfileRepository {
     r'^lh\d+\.googleusercontent\.com$',
   );
 
-  static bool isManagedAvatarUrl(String? raw) {
+  static String? _hostOf(String? rawUrl) {
+    final normalized = normalizeHttpsBaseUrl(rawUrl ?? '');
+    if (normalized.isEmpty) return null;
+    final host = Uri.tryParse(normalized)?.host.toLowerCase();
+    return (host != null && host.isNotEmpty) ? host : null;
+  }
+
+  /// Accepts `/media/avatars/` only from the configured upload Worker host and
+  /// `/avatars/` from the configured public media host (or any non-Google host
+  /// when `MEDIA_PUBLIC_BASE_URL` is unset, preserving custom domains).
+  static bool isManagedAvatarUrl(
+    String? raw, {
+    String? mediaUploadUrl,
+    String? mediaPublicBaseUrl,
+  }) {
     final url = sanitizePublicHttpsUrl(raw);
     if (url == null) return false;
     final uri = Uri.tryParse(url);
@@ -211,7 +222,15 @@ class PublicProfileRepository {
         host.endsWith('.googleusercontent.com')) {
       return false;
     }
-    return uri.path.startsWith('/avatars/');
+    if (uri.path.startsWith('/media/avatars/')) {
+      final uploadHost = _hostOf(mediaUploadUrl ?? _envMediaUploadUrl);
+      return uploadHost != null && host == uploadHost;
+    }
+    if (uri.path.startsWith('/avatars/')) {
+      final publicHost = _hostOf(mediaPublicBaseUrl ?? _envMediaPublicBaseUrl);
+      return publicHost == null || host == publicHost;
+    }
+    return false;
   }
 
   static bool isValidWebp(Uint8List bytes) {

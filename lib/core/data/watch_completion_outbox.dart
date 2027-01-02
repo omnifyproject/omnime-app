@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'supabase_client_helper.dart';
+
 class WatchCompletion {
   WatchCompletion({
     required this.uid,
@@ -82,9 +84,7 @@ class WatchCompletionOutbox {
 
   Future<Directory> _accountDir(String uid) async {
     final root = await _rootDirectory();
-    return Directory(
-      '${root.path}/watch-completions/${base64Url.encode(utf8.encode(uid))}',
-    );
+    return Directory('${root.path}/watch-completions/${encodeAccountKey(uid)}');
   }
 
   Future<void> enqueue(WatchCompletion completion) async {

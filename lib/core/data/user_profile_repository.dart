@@ -5,6 +5,7 @@ import '../../features/streak/models/mission_models.dart';
 import '../models/anime_models.dart';
 import '../models/user_profile_models.dart';
 import 'firestore_watch_archive.dart';
+import 'supabase_client_helper.dart';
 import 'supabase_watch_store.dart';
 import 'watch_completion_outbox.dart';
 
@@ -65,7 +66,6 @@ class UserProfileRepository {
 
   bool get isReady => _supabase?.isConfigured ?? false;
 
-  /// Sanitizes an anime identifier into a safe bounded document/row ID.
   static String safeDocId(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
@@ -74,22 +74,6 @@ class UserProfileRepository {
         .replaceAll('..', '_')
         .replaceAll(RegExp(r'\s+'), '_');
     return sanitized.length > 200 ? sanitized.substring(0, 200) : sanitized;
-  }
-
-  static String _clampRequiredText(String? raw, int maxLen, String fallback) {
-    final trimmed = raw?.trim() ?? '';
-    final effective = trimmed.isEmpty ? fallback : trimmed;
-    return effective.length > maxLen
-        ? effective.substring(0, maxLen)
-        : effective;
-  }
-
-  static String? _sanitizeHttpsUrl(String? rawUrl) {
-    final trimmed = rawUrl?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    if (trimmed.length > 2048 || trimmed.contains(RegExp(r'\s'))) return null;
-    if (!trimmed.startsWith('https://')) return null;
-    return trimmed;
   }
 
   Future<SupabaseWatchStore?> _ensureStoreReady(String uid) async {
@@ -289,15 +273,12 @@ class UserProfileRepository {
     await sb.fetchProfileStats(uid);
   }
 
-  /// Streams bookmarked anime from Supabase `public.saved_anime`.
   Stream<List<SavedAnimeEntry>> watchSavedAnime(String uid) =>
       _watchList(uid, (store) => store.watchSavedAnime(uid));
 
-  /// Streams active continue-watching items from Supabase `public.watch_progress`.
   Stream<List<WatchProgressEntry>> watchContinueWatching(String uid) =>
       _watchList(uid, (store) => store.watchContinueWatching(uid));
 
-  /// Streams completed watch history from Supabase `public.watch_history`.
   Stream<List<WatchHistoryEntry>> watchHistory(String uid) =>
       _watchList(uid, (store) => store.watchHistory(uid));
 
@@ -440,10 +421,10 @@ class UserProfileRepository {
     final event = WatchCompletion(
       uid: uid,
       animeId: docId,
-      title: _clampRequiredText(title, 300, 'Tanpa Judul'),
-      posterUrl: _sanitizeHttpsUrl(posterUrl),
+      title: clampRequiredText(title, 300, 'Tanpa Judul'),
+      posterUrl: sanitizeWatchHttpsUrl(posterUrl),
       episode: episode,
-      label: _clampRequiredText(
+      label: clampRequiredText(
         episodeLabel,
         100,
         episode > 0 ? 'EP $episode' : 'Movie',
@@ -539,7 +520,6 @@ class UserProfileRepository {
     await sb.clearSavedAnime(uid);
   }
 
-  /// Records watched anime genres into Supabase `public.user_stats`.
   Future<void> recordWatchedGenres({
     required String uid,
     required Iterable<String> genres,

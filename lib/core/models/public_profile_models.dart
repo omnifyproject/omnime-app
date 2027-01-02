@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../data/supabase_client_helper.dart';
+
 /// Preset banner option bundled directly inside the APK (instant & offline).
 class BannerPreset {
   const BannerPreset({
@@ -84,6 +86,7 @@ String? sanitizePublicHttpsUrl(
   if (trimmed == null || trimmed.isEmpty) return null;
   if (trimmed.length > maxLen ||
       trimmed.contains(RegExp(r'\s')) ||
+      trimmed.contains(r'\') ||
       _controlCharRe.hasMatch(trimmed)) {
     return null;
   }
@@ -193,7 +196,7 @@ class PublicProfile {
     this.bannerRef = kDefaultBannerRef,
     this.bannerBlocked = false,
     this.bio = '',
-    this.isPublic = true,
+    this.isPublic = false,
     this.favoritePicks = const <FavoriteAnimePick>[],
     this.updatedAt,
   });
@@ -271,9 +274,7 @@ class PublicProfile {
     if (rawPicks is List) {
       for (final item in rawPicks) {
         if (item is Map) {
-          final parsed = FavoriteAnimePick.fromJson(
-            item.map((k, v) => MapEntry(k.toString(), v)),
-          );
+          final parsed = FavoriteAnimePick.fromJson(asStringMap(item));
           if (parsed.animeId.isNotEmpty && parsed.title.isNotEmpty) {
             picks.add(parsed);
           }

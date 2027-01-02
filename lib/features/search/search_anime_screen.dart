@@ -205,7 +205,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       final isDebouncePending = isTypingMode && _debouncedQuery != trimmedRaw;
       final isResultsMode =
           _isSubmitted && (trimmedRaw.isNotEmpty || _activeGenre != null);
-      final resultsRequest = SearchQueryRequest(
+      final SearchQueryRequest resultsRequest = (
         query: _debouncedQuery.isNotEmpty ? _debouncedQuery : trimmedRaw,
         genre: _activeGenre,
       );
@@ -308,7 +308,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
       ref.read(recentSearchesProvider.notifier).addQuery(displayText);
     }
 
-    final targetReq = SearchQueryRequest(
+    final SearchQueryRequest targetReq = (
       query: displayText,
       genre: cleanedGenre,
     );
@@ -479,7 +479,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     final suggestData =
         suggestAsync?.valueOrNull ?? const SearchSuggestionsData();
 
-    final resultsRequest = SearchQueryRequest(
+    final SearchQueryRequest resultsRequest = (
       query: _debouncedQuery.isNotEmpty ? _debouncedQuery : trimmedRaw,
       genre: _activeGenre,
     );

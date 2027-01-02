@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/data/supabase_client_helper.dart';
 import '../../../core/models/public_profile_models.dart';
 import 'mission_models.dart';
 
@@ -78,8 +79,6 @@ StreakDayStatus _parseDayStatus(String? raw) => switch (raw) {
   _ => StreakDayStatus.missed,
 };
 
-String _dayStatusName(StreakDayStatus status) => status.name;
-
 class StreakDayRecord {
   const StreakDayRecord({
     required this.date,
@@ -113,7 +112,7 @@ class StreakDayRecord {
     final d = date.day.toString().padLeft(2, '0');
     return <String, dynamic>{
       'date': '$y-$m-$d',
-      'status': _dayStatusName(status),
+      'status': status.name,
       'minutes_watched': minutesWatched,
       'episodes_completed': episodesCompleted,
     };
@@ -247,16 +246,12 @@ class LeaderboardSnapshot {
       if (rawEntries is List)
         for (final item in rawEntries)
           if (item is Map)
-            LeaderboardEntry.fromSupabaseJson(
-              item.map((k, v) => MapEntry(k.toString(), v)),
-            ),
+            LeaderboardEntry.fromSupabaseJson(asStringMap(item)),
     ];
     final rawRank = (json['my_rank'] as num?)?.toInt();
     final rawMyEntry = json['my_entry'];
     final myEntry = rawMyEntry is Map
-        ? LeaderboardEntry.fromSupabaseJson(
-            rawMyEntry.map((k, v) => MapEntry(k.toString(), v)),
-          )
+        ? LeaderboardEntry.fromSupabaseJson(asStringMap(rawMyEntry))
         : null;
     return LeaderboardSnapshot(
       metric: metric,
@@ -468,9 +463,7 @@ class StreakState {
       if (rawWeek is List)
         for (final item in rawWeek)
           if (item is Map)
-            StreakDayRecord.fromJson(
-              item.map((k, v) => MapEntry(k.toString(), v)),
-            ),
+            StreakDayRecord.fromJson(asStringMap(item)),
     ];
 
     final milestones = [
@@ -533,14 +526,9 @@ class StreakState {
       justLitToday: json['just_lit_today'] == true,
       xpGained: (json['xp_gained'] as num?)?.toInt() ?? 0,
       minutesCredited: (json['minutes_credited'] as num?)?.toInt() ?? 0,
-      completedMissions: <CompletedMissionNotice>[
-        if (json['completed_missions'] is List)
-          for (final item in json['completed_missions'] as List)
-            if (item is Map)
-              CompletedMissionNotice.fromJson(
-                item.map((k, v) => MapEntry(k.toString(), v)),
-              ),
-      ],
+      completedMissions: CompletedMissionNotice.listFromJson(
+        json['completed_missions'],
+      ),
       isMockData: false,
     );
   }
@@ -715,14 +703,9 @@ class StreakState {
       justLitToday: json['just_lit_today'] == true,
       xpGained: (json['xp_gained'] as num?)?.toInt() ?? 0,
       minutesCredited: (json['minutes_credited'] as num?)?.toInt() ?? 0,
-      completedMissions: <CompletedMissionNotice>[
-        if (json['completed_missions'] is List)
-          for (final item in json['completed_missions'] as List)
-            if (item is Map)
-              CompletedMissionNotice.fromJson(
-                item.map((k, v) => MapEntry(k.toString(), v)),
-              ),
-      ],
+      completedMissions: CompletedMissionNotice.listFromJson(
+        json['completed_missions'],
+      ),
     );
   }
 

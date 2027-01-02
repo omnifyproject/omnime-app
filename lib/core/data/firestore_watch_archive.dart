@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../security/network_security_guard.dart';
+import 'supabase_client_helper.dart';
 
 /// Pure HTTPS REST reader used solely for one-time legacy Firestore migration
 /// when `ENABLE_LEGACY_FIRESTORE_MIGRATION=true` (zero `cloud_firestore` SDK).
@@ -127,7 +128,7 @@ class FirestoreWatchArchive {
       if (raw is! Map) {
         throw const FormatException('Invalid Firestore migration response');
       }
-      final result = raw.map((k, v) => MapEntry(k.toString(), v));
+      final result = asStringMap(raw);
       final document = result['document'];
       if (document == null) {
         if (result['readTime'] is! String || result.containsKey('error')) {

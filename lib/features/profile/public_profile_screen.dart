@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -292,10 +294,33 @@ class _RealPublicProfileView extends ConsumerWidget {
     final watchedTitles = isOwner
         ? historyItems.map((h) => h.animeId).toSet().length
         : 0;
+    final ownerStats = isOwner
+        ? ref.watch(userProfileStatsProvider).valueOrNull
+        : null;
+    final continueItems = isOwner
+        ? (ref.watch(continueWatchingProvider).valueOrNull ??
+              const <WatchProgressEntry>[])
+        : const <WatchProgressEntry>[];
+    final historyMinutes = isOwner
+        ? historyItems.fold<int>(
+            0,
+            (sum, h) => sum + (h.watchedMinutes > 0 ? h.watchedMinutes : 0),
+          )
+        : 0;
+    final continueMinutes = isOwner
+        ? continueItems.fold<int>(
+            0,
+            (sum, c) =>
+                sum +
+                (c.positionSeconds >= 30
+                    ? (c.positionSeconds / 60).round().clamp(1, 180)
+                    : 0),
+          )
+        : 0;
     final totalHours = isOwner
-        ? (historyItems.fold<int>(
-                    0,
-                    (sum, h) => sum + (h.watchedMinutes > 0 ? h.watchedMinutes : 0),
+        ? (math.max(
+                    ownerStats?.totalWatchMinutes ?? 0,
+                    historyMinutes + continueMinutes,
                   ) /
                   60.0)
               .round()
@@ -413,16 +438,9 @@ class _RealPublicProfileView extends ConsumerWidget {
                                 color: OmnimeColors.surfaceElevated,
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      'Gagal memuat data cloud. Tarik untuk coba lagi.',
-                                      style: ink(12, OmnimeColors.warningAmber, FontWeight.w400),
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                'Gagal memuat data cloud. Tarik untuk coba lagi.',
+                                style: ink(12, OmnimeColors.warningAmber, FontWeight.w400),
                               ),
                             ),
                           ],

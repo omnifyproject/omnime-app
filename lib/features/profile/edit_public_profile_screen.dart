@@ -43,7 +43,7 @@ class _EditPublicProfileScreenState
 
   String _bannerRef = kDefaultBannerRef;
   String? _avatarUrl;
-  bool _isPublic = true;
+  bool _isPublic = false;
   List<FavoriteAnimePick> _picks = <FavoriteAnimePick>[];
 
   Uint8List? _pendingBannerBytes;
@@ -53,12 +53,13 @@ class _EditPublicProfileScreenState
   Uint8List? _pendingAvatarSource;
   bool _deleteRemoteAvatar = false;
 
-  bool _pickingBanner = false;
-  bool _pickingAvatar = false;
+  String? _pickingKind;
   bool _saving = false;
   String? _errorMessage;
 
-  bool get _busy => _saving || _pickingBanner || _pickingAvatar;
+  bool get _pickingBanner => _pickingKind == 'banner';
+  bool get _pickingAvatar => _pickingKind == 'avatar';
+  bool get _busy => _saving || _pickingKind != null;
 
   void _initFromProfile(PublicProfile? existing) {
     final user = ref.read(profileUserProvider);
@@ -130,11 +131,7 @@ class _EditPublicProfileScreenState
     if (_busy) return;
     HapticFeedback.lightImpact();
     setState(() {
-      if (isBanner) {
-        _pickingBanner = true;
-      } else {
-        _pickingAvatar = true;
-      }
+      _pickingKind = isBanner ? 'banner' : 'avatar';
       _errorMessage = null;
     });
     try {
@@ -155,13 +152,7 @@ class _EditPublicProfileScreenState
       }
     } finally {
       if (mounted) {
-        setState(() {
-          if (isBanner) {
-            _pickingBanner = false;
-          } else {
-            _pickingAvatar = false;
-          }
-        });
+        setState(() => _pickingKind = null);
       }
     }
   }
@@ -173,11 +164,7 @@ class _EditPublicProfileScreenState
   }) async {
     if (!alreadyBusy) {
       setState(() {
-        if (isBanner) {
-          _pickingBanner = true;
-        } else {
-          _pickingAvatar = true;
-        }
+        _pickingKind = isBanner ? 'banner' : 'avatar';
         _errorMessage = null;
       });
     }
@@ -241,13 +228,7 @@ class _EditPublicProfileScreenState
       }
     } finally {
       if (!alreadyBusy && mounted) {
-        setState(() {
-          if (isBanner) {
-            _pickingBanner = false;
-          } else {
-            _pickingAvatar = false;
-          }
-        });
+        setState(() => _pickingKind = null);
       }
     }
   }
@@ -277,19 +258,6 @@ class _EditPublicProfileScreenState
         _deleteRemoteBanner = true;
       }
       _bannerRef = preset.ref;
-    });
-  }
-
-  void _resetCustomBanner() {
-    HapticFeedback.selectionClick();
-    setState(() {
-      _pendingBannerBytes = null;
-      _pendingBannerSource = null;
-      _errorMessage = null;
-      if (_bannerRef.startsWith('https://')) {
-        _deleteRemoteBanner = true;
-      }
-      _bannerRef = kDefaultBannerRef;
     });
   }
 
@@ -456,17 +424,29 @@ class _EditPublicProfileScreenState
       final repo = ref.read(publicProfileRepositoryProvider);
       var nextBannerRef = _bannerRef;
       var nextAvatarUrl = _avatarUrl;
+      final deleteBannerAfterSave =
+          _deleteRemoteBanner &&
+          _pendingBannerBytes == null &&
+          repo.isMediaUploadConfigured;
+      final deleteAvatarAfterSave =
+          _deleteRemoteAvatar &&
+          _pendingAvatarBytes == null &&
+          repo.isMediaUploadConfigured;
 
       if (_pendingBannerBytes != null && _initialProfile?.bannerBlocked != true) {
-        nextBannerRef = await uploadMyBannerWebp(ref, _pendingBannerBytes!);
-      } else if (_deleteRemoteBanner && repo.isMediaUploadConfigured) {
-        await repo.deleteBanner();
+        nextBannerRef = await repo.uploadBannerWebp(_pendingBannerBytes!);
+        _bannerRef = nextBannerRef;
+        _pendingBannerBytes = null;
+        _pendingBannerSource = null;
+        _deleteRemoteBanner = false;
       }
 
       if (_pendingAvatarBytes != null) {
-        nextAvatarUrl = await uploadMyAvatarWebp(ref, _pendingAvatarBytes!);
-      } else if (_deleteRemoteAvatar && repo.isMediaUploadConfigured) {
-        await repo.deleteAvatar();
+        nextAvatarUrl = await repo.uploadAvatarWebp(_pendingAvatarBytes!);
+        _avatarUrl = nextAvatarUrl;
+        _pendingAvatarBytes = null;
+        _pendingAvatarSource = null;
+        _deleteRemoteAvatar = false;
       }
 
       final payload = buildDraftPublicProfile(
@@ -485,6 +465,16 @@ class _EditPublicProfileScreenState
       );
 
       await saveMyPublicProfile(ref, payload);
+      if (deleteBannerAfterSave) {
+        try {
+          await repo.deleteBanner();
+        } catch (_) {}
+      }
+      if (deleteAvatarAfterSave) {
+        try {
+          await repo.deleteAvatar();
+        } catch (_) {}
+      }
       ref.read(streakRepositoryProvider).invalidateLeaderboardCache(_uid);
       List<CompletedMissionNotice> freshMissions =
           const <CompletedMissionNotice>[];
@@ -496,7 +486,6 @@ class _EditPublicProfileScreenState
         }
       } catch (_) {}
       if (!mounted) return;
-      final rootCtx = Navigator.of(context, rootNavigator: true).context;
       _pendingBannerBytes = null;
       _pendingBannerSource = null;
       _pendingAvatarBytes = null;
@@ -504,10 +493,10 @@ class _EditPublicProfileScreenState
       _deleteRemoteBanner = false;
       _deleteRemoteAvatar = false;
       if (freshMissions.isNotEmpty) {
-        notifyCompletedMissions(rootCtx, freshMissions);
+        notifyCompletedMissions(context, freshMissions);
       } else {
         showOmnimeToast(
-          rootCtx,
+          context,
           message: 'Profil berhasil diperbarui',
           icon: LucideIcons.circle_check,
           tone: OmnimeToastTone.success,
@@ -795,7 +784,9 @@ class _EditPublicProfileScreenState
                                               TextButton(
                                                 onPressed: _busy
                                                     ? null
-                                                    : _resetCustomBanner,
+                                                    : () => _selectPreset(
+                                                        kBannerPresets.first,
+                                                      ),
                                                 child: Text(
                                                   'Reset banner',
                                                   style: ink(
@@ -897,11 +888,12 @@ class _EditPublicProfileScreenState
                                 ),
                               ),
                               const SizedBox(height: 10),
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: OmnimeColors.surfaceCard,
+                              Material(
+                                color: OmnimeColors.surfaceCard,
+                                clipBehavior: Clip.antiAlias,
+                                shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
+                                  side: const BorderSide(
                                     color: OmnimeColors.borderSubtle,
                                   ),
                                 ),

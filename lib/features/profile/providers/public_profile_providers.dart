@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/data/public_profile_repository.dart';
@@ -17,14 +15,13 @@ final mediaUploadEnabledProvider = Provider<bool>((ref) {
   return ref.watch(publicProfileRepositoryProvider).isMediaUploadConfigured;
 });
 
-/// Reads the last saved local profile snapshot so the real banner renders without a default flash.
+/// Reads cached profile so the saved banner renders before network completes.
 final cachedMyPublicProfileProvider = FutureProvider<PublicProfile?>((ref) async {
   final user = ref.watch(profileUserProvider);
   if (user == null) return null;
   return ref.watch(publicProfileRepositoryProvider).readCachedProfile(user.uid);
 });
 
-/// Fetches the signed-in user's `public_profiles` row from Supabase.
 final myPublicProfileProvider = FutureProvider<PublicProfile?>((ref) async {
   final user = ref.watch(profileUserProvider);
   if (user == null) return null;
@@ -33,7 +30,6 @@ final myPublicProfileProvider = FutureProvider<PublicProfile?>((ref) async {
   return repo.fetchProfile(user.uid);
 });
 
-/// Fetches any user's public profile by Firebase UID (auto-disposed per session).
 final publicProfileByIdProvider = FutureProvider.autoDispose
     .family<PublicProfile?, String>((ref, userId) async {
       final viewerUid = ref.watch(profileUserProvider.select((u) => u?.uid));
@@ -45,7 +41,6 @@ final publicProfileByIdProvider = FutureProvider.autoDispose
       return repo.fetchProfile(cleanId);
     });
 
-/// Resolves a non-empty display name from public profile, auth user, or stats.
 String resolveProfileDisplayName({
   String? publicName,
   String? authName,
@@ -58,7 +53,6 @@ String resolveProfileDisplayName({
   return 'Pengguna Omnime';
 }
 
-/// Helper builder for creating a default [PublicProfile] draft for the signed-in user.
 PublicProfile buildDraftPublicProfile({
   required String uid,
   required String fallbackDisplayName,
@@ -80,11 +74,10 @@ PublicProfile buildDraftPublicProfile({
       normalizeGooglePhotoUrl(fallbackAvatarUrl),
     ),
     bannerRef: kDefaultBannerRef,
-    isPublic: true,
+    isPublic: false,
   );
 }
 
-/// Persists changes to the signed-in user's public profile and refreshes caches.
 Future<PublicProfile> saveMyPublicProfile(
   WidgetRef ref,
   PublicProfile profile,
@@ -96,18 +89,4 @@ Future<PublicProfile> saveMyPublicProfile(
   ref.invalidate(myPublicProfileProvider);
   ref.invalidate(publicProfileByIdProvider(saved.userId));
   return saved;
-}
-
-/// Uploads a compressed WebP banner to R2 and returns the versioned HTTPS URL.
-Future<String> uploadMyBannerWebp(WidgetRef ref, Uint8List webpBytes) {
-  return ref
-      .read(publicProfileRepositoryProvider)
-      .uploadBannerWebp(webpBytes);
-}
-
-/// Uploads a compressed WebP avatar to R2 and returns the versioned HTTPS URL.
-Future<String> uploadMyAvatarWebp(WidgetRef ref, Uint8List webpBytes) {
-  return ref
-      .read(publicProfileRepositoryProvider)
-      .uploadAvatarWebp(webpBytes);
 }

@@ -1136,7 +1136,7 @@ class _Ranking extends StatelessWidget {
                                 alignment: Alignment.centerLeft,
                                 child: Text(
                                   '${m.rank > 0 ? m.rank : i + 1}',
-                                  style: ink(15, i < 3 ? ember : muted),
+                                  style: ink(15, muted),
                                 ),
                               ),
                             ),

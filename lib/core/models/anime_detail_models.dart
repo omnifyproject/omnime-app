@@ -339,7 +339,7 @@ class AnimeDetail {
     return maxEp > 0 ? maxEp : 1;
   }
 
-  /// Converts to `AnimeItem` for Firestore bookmarking (`toggleSavedAnime`).
+  /// Converts to `AnimeItem` for bookmarking (`toggleSavedAnime`).
   AnimeItem toAnimeItem() {
     return AnimeItem(
       id: id,

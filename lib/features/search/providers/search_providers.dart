@@ -23,24 +23,16 @@ enum SearchResultFilter {
   final String label;
 }
 
-class SearchQueryRequest {
-  const SearchQueryRequest({
-    required this.query,
-    this.genre,
-  });
+typedef SearchQueryRequest = ({String query, String? genre});
 
-  final String query;
-  final String? genre;
-
-  @override
-  bool operator ==(Object other) {
-    return other is SearchQueryRequest &&
-        other.query == query &&
-        other.genre == genre;
+List<AnimeItem> _mergeUniqueAnime(Iterable<AnimeItem> candidates) {
+  final seen = <String>{};
+  final unique = <AnimeItem>[];
+  for (final item in candidates) {
+    final key = item.id.isNotEmpty ? item.id : item.title.toLowerCase();
+    if (seen.add(key)) unique.add(item);
   }
-
-  @override
-  int get hashCode => Object.hash(query, genre);
+  return unique;
 }
 
 /// Persistent recent searches controller backed by SharedPreferences.
@@ -107,9 +99,7 @@ final recentSearchesProvider =
   (ref) => RecentSearchesNotifier(),
 );
 
-/// Collects a deduplicated local pool from already-loaded Home / SWR caches
-/// (and seed fallback when signed out) for instant 0ms suggestions, offline
-/// matching, and "Serupa dengan pencarianmu" recommendations.
+/// Deduplicated pool from loaded caches (seed fallback when signed out).
 final searchLocalCatalogPoolProvider = Provider<List<AnimeItem>>((ref) {
   final homeData = ref.watch(homeFeedProvider).valueOrNull;
   final fallback = HomeFeedData.seedFallback();
@@ -135,13 +125,7 @@ final searchLocalCatalogPoolProvider = Provider<List<AnimeItem>>((ref) {
     ...?HomeCacheStore.memoryUpcoming?.data.items,
   ];
 
-  final seen = <String>{};
-  final unique = <AnimeItem>[];
-  for (final item in candidates) {
-    final key = item.id.isNotEmpty ? item.id : item.title.toLowerCase();
-    if (seen.add(key)) unique.add(item);
-  }
-  return unique;
+  return _mergeUniqueAnime(candidates);
 });
 
 /// Matches items locally by title, type, or genre tokens for instant typing
@@ -217,9 +201,7 @@ List<AnimeItem> matchLocalAnimePool(
   return scored.map((e) => e.item).toList(growable: false);
 }
 
-/// Live-first API search suggestions (`GET /anime/suggest` + quick `/anime/search`)
-/// so `Saran Pencarian` waits for fresh backend results (displaying skeleton
-/// while loading) instead of flashing stale partial Home-only items first.
+/// Remote-first search suggestions; falls back to local pool if signed out or failed.
 final searchSuggestionsProvider =
     FutureProvider.autoDispose.family<SearchSuggestionsData, String>(
   (ref, rawQuery) async {
@@ -275,13 +257,11 @@ final searchSuggestionsProvider =
         return buildLocalFallback();
       }
 
-      // Merge remote suggestions first, supplemented cleanly at the tail by local matches
-      final seenIds = <String>{};
-      final mergedItems = <AnimeItem>[];
-      for (final item in [...remote.animeItems, ...localMatches]) {
-        final key = item.id.isNotEmpty ? item.id : item.title.toLowerCase();
-        if (seenIds.add(key)) mergedItems.add(item);
-      }
+      // Remote items lead; append local matches without duplicates.
+      final mergedItems = _mergeUniqueAnime([
+        ...remote.animeItems,
+        ...localMatches,
+      ]);
 
       final seenKw = <String>{};
       final mergedKw = <String>[];
@@ -349,9 +329,7 @@ final searchSimilarProvider =
   },
 );
 
-/// Live + local hybrid full search provider for `07 / Search Anime`.
-/// Always awaits fresh remote results when signed in (showing skeleton while
-/// loading) rather than painting stale cached local items first.
+/// Remote-first full search results; falls back to local pool if signed out or failed.
 final searchResultsProvider =
     FutureProvider.autoDispose.family<List<AnimeItem>, SearchQueryRequest>(
   (ref, request) async {
@@ -392,16 +370,9 @@ final searchResultsProvider =
       );
       if (remote.isEmpty) return localMatches;
 
-      final seen = <String>{};
-      final merged = <AnimeItem>[];
-      for (final item in [...remote, ...localMatches]) {
-        final key = item.id.isNotEmpty ? item.id : item.title.toLowerCase();
-        if (seen.add(key)) merged.add(item);
-      }
+      final merged = _mergeUniqueAnime([...remote, ...localMatches]);
 
-      // Pre-warm similar recommendations & top visible synopses immediately
-      // (bounded to 900ms) so frame #0 renders real descriptions and accurate
-      // "Serupa dengan pencarianmu" recommendations without flashing fallbacks.
+      // Bounded 900ms warmup so top results show similar picks and synopsis on first render.
       if (merged.isNotEmpty && !cancelToken.isCancelled) {
         final firstId = merged.first.id.trim();
         final warmupTasks = <Future<void>>[];

@@ -1,20 +1,28 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omnime/core/data/public_profile_repository.dart';
 import 'package:omnime/core/data/streak_repository.dart';
 import 'package:omnime/core/data/user_profile_repository.dart';
 import 'package:omnime/core/models/public_profile_models.dart';
+import 'package:omnime/core/security/network_security_guard.dart';
 import 'package:omnime/core/widgets/omnime_refresh_pill.dart';
 import 'package:omnime/core/models/user_profile_models.dart';
 import 'package:omnime/features/player/models/stream_models.dart';
+import 'package:omnime/features/profile/edit_public_profile_screen.dart';
 import 'package:omnime/features/profile/providers/profile_providers.dart';
 import 'package:omnime/features/profile/providers/public_profile_providers.dart';
 import 'package:omnime/features/profile/public_profile_screen.dart';
+import 'package:omnime/features/streak/models/mission_models.dart';
 import 'package:omnime/features/streak/models/streak_models.dart';
 import 'package:omnime/features/streak/providers/streak_providers.dart';
 import 'package:omnime/features/streak/streak_detail_screen.dart';
+import 'package:omnime/features/streak/widgets/rank_showcase.dart';
 import 'package:omnime/features/streak/widgets/streak_flame.dart';
 import 'package:omnime/features/streak/widgets/streak_ignition_overlay.dart';
 import 'package:omnime/features/streak/widgets/community.dart';
@@ -841,4 +849,550 @@ void main() {
       expect(refreshed, isTrue);
     },
   );
+
+  test('StreakState.mergeSlimTick handles rollover, empty day, bad week, and preserves restoresLeft', () {
+    final base = StreakState.fromSupabaseJson(<String, dynamic>{
+      'user_id': 'u_slim',
+      'today_wib': '2027-01-01',
+      'current_streak': 4,
+      'longest_streak': 8,
+      'is_lit_today': false,
+      'minutes_today': 5,
+      'restores_left': 3,
+      'restores_max': 5,
+      'total_xp': 200,
+      'level': 2,
+      'level_xp': 50,
+      'next_level_xp': 165,
+      'week_days': [
+        for (var i = 0; i < 7; i++)
+          {
+            'date': '2026-12-${28 + i > 31 ? (28 + i - 31).toString().padLeft(2, '0') : (28 + i)}',
+            'status': i == 4 ? 'todayPending' : (i < 4 ? 'missed' : 'upcoming'),
+          },
+      ],
+    });
+    expect(base.mergeSlimTick({'today_wib': '2027-01-02'}), isNull);
+    expect(base.mergeSlimTick({'today_wib': ''}), isNull);
+    expect(
+      base.copyWith(days: const <StreakDayRecord>[]).mergeSlimTick({
+        'today_wib': '2027-01-01',
+      }),
+      isNull,
+    );
+    final merged = base.mergeSlimTick({
+      'today_wib': '2027-01-01',
+      'is_lit_today': true,
+      'minutes_today': 10,
+      'current_streak': 5,
+      'total_xp': 230,
+      'level': 2,
+      'level_xp': 80,
+      'next_level_xp': 165,
+    });
+    expect(merged, isNotNull);
+    expect(merged!.restoresLeft, 3);
+    expect(merged.isLitToday, isTrue);
+    expect(merged.days[4].status, StreakDayStatus.todayActive);
+  });
+
+  test('StreakRepository handles just_lit_today refresh, recordNobarActivity, and leaderboard TTL cache', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    NetworkSecurityService.setTestOverride(NetworkSecurityStatus.safe);
+    addTearDown(() => NetworkSecurityService.setTestOverride(null));
+
+    final calls = <String>[];
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (req, handler) {
+            final path = req.uri.path;
+            calls.add(path);
+            if (path.endsWith('/get_my_streak_state')) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: req,
+                  statusCode: 200,
+                  data: {
+                    'user_id': 'u_repo',
+                    'today_wib': '2027-01-01',
+                    'current_streak': 5,
+                    'longest_streak': 5,
+                    'is_lit_today': true,
+                    'minutes_today': 10,
+                    'restores_left': 4,
+                    'restores_max': 5,
+                    'total_xp': 200,
+                    'level': 2,
+                    'week_days': [
+                      for (var i = 0; i < 7; i++)
+                        {'date': '2027-01-0${i + 1}', 'status': i == 0 ? 'todayActive' : 'upcoming'},
+                    ],
+                  },
+                ),
+              );
+              return;
+            }
+            if (path.endsWith('/record_nobar_activity')) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: req,
+                  statusCode: 200,
+                  data: {
+                    'slim': true,
+                    'today_wib': '2027-01-01',
+                    'current_streak': 5,
+                    'longest_streak': 5,
+                    'is_lit_today': true,
+                    'just_lit_today': true,
+                    'minutes_today': 10,
+                    'xp_gained': 40,
+                    'minutes_credited': 2,
+                    'total_xp': 240,
+                    'level': 2,
+                  },
+                ),
+              );
+              return;
+            }
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: req,
+                statusCode: 200,
+                data: {
+                  'metric': 'streak',
+                  'total_public': 1,
+                  'my_is_public': true,
+                  'entries': [],
+                },
+              ),
+            );
+          },
+        ),
+      );
+    final repo = StreakRepository(
+      supabaseUrl: 'https://fixture.example.org',
+      supabaseAnonKey: 'anon',
+      dio: dio,
+      tokenProvider: ({bool forceRefresh = false}) async => 'tok',
+    );
+    final res = await repo.recordNobarActivity(
+      uid: 'u_repo',
+      deltaMinutes: 2,
+      roomCode: 'room1',
+      isHost: true,
+    );
+    expect(res.justLitToday, isTrue);
+    expect(calls.any((p) => p.endsWith('/get_my_streak_state')), isTrue);
+
+    calls.clear();
+    await repo.fetchLeaderboard(LeaderboardMetric.streak, cacheKey: 'u_repo');
+    await repo.fetchLeaderboard(LeaderboardMetric.streak, cacheKey: 'u_repo');
+    expect(calls.length, 1);
+    repo.invalidateLeaderboardCache('u_repo');
+    await repo.fetchLeaderboard(LeaderboardMetric.streak, cacheKey: 'u_repo');
+    expect(calls.length, 2);
+  });
+
+  test('MyStreakNotifier guards ABA UID switch against stale refresh', () async {
+    User? currentUser = _MockUser();
+    final pending = <Completer<StreakState>>[];
+    final repo = _FakeStreakRepo((_, _) => throw UnimplementedError());
+    final container = ProviderContainer(
+      overrides: [
+        profileUserProvider.overrideWith((ref) => currentUser),
+        streakRepositoryProvider.overrideWithValue(
+          _ControlledStreakRepo(repo, pending),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(myStreakProvider, (_, _) {});
+    addTearDown(sub.close);
+    final notifier = container.read(myStreakProvider.notifier);
+
+    final stale = notifier.refresh();
+    final staleCompleter = pending.last;
+    currentUser = null;
+    container.invalidate(profileUserProvider);
+    await Future<void>.delayed(Duration.zero);
+    currentUser = _MockUser();
+    container.invalidate(profileUserProvider);
+    await Future<void>.delayed(Duration.zero);
+
+    staleCompleter.complete(
+      StreakState.fromSupabaseJson(const {
+        'user_id': 'demo-uid',
+        'today_wib': '2027-01-01',
+        'current_streak': 99,
+      }),
+    );
+    expect(await stale, isNull);
+  });
+
+  testWidgets('StreakDetailScreen live mode exposes unlit flame and missed day semantics', (
+    tester,
+  ) async {
+    final liveUnlit = StreakState.fromSupabaseJson(<String, dynamic>{
+      'user_id': 'u_live',
+      'today_wib': '2027-01-02',
+      'current_streak': 0,
+      'longest_streak': 3,
+      'is_lit_today': false,
+      'minutes_today': 2,
+      'daily_target_minutes': 10,
+      'restores_left': 5,
+      'restores_max': 5,
+      'total_xp': 50,
+      'level': 1,
+      'week_days': [
+        for (var i = 0; i < 7; i++)
+          {
+            'date': '2026-12-${28 + i > 31 ? (28 + i - 31).toString().padLeft(2, '0') : (28 + i)}',
+            'status': i == 0 ? 'missed' : (i == 5 ? 'todayPending' : 'upcoming'),
+          },
+      ],
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeStreakProvider.overrideWithValue(liveUnlit),
+          leaderboardProvider(LeaderboardMetric.streak).overrideWith(
+            (ref) async => const LeaderboardSnapshot(
+              metric: LeaderboardMetric.streak,
+              entries: <LeaderboardEntry>[],
+              totalPublic: 0,
+              myIsPublic: false,
+              viewerUid: 'u_live',
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: StreakDetailScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(RegExp('Api belum menyala')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Terlewat')), findsOneWidget);
+  });
+
+  testWidgets('RankShowcase renders 1 and 2 entries without overflow', (
+    tester,
+  ) async {
+    const one = [
+      LeaderboardEntry(
+        id: 'u1',
+        name: 'Satu',
+        initials: 'S',
+        avatarColorValue: 0xFF0057FF,
+        avatarEndColorValue: 0xFF0A2A66,
+        streakDays: 10,
+        level: 4,
+        xp: 500,
+        rank: 1,
+        isRemote: true,
+      ),
+    ];
+    const two = [
+      ...one,
+      LeaderboardEntry(
+        id: 'u2',
+        name: 'Dua',
+        initials: 'D',
+        avatarColorValue: 0xFF0057FF,
+        avatarEndColorValue: 0xFF0A2A66,
+        streakDays: 7,
+        level: 3,
+        xp: 350,
+        rank: 2,
+        isRemote: true,
+      ),
+    ];
+    for (final list in [one, two]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RankShowcase(members: list, byDays: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('EditPublicProfileScreen skips R2 delete on DB save error and tolerates post-save delete failure', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final initial = const PublicProfile(
+      userId: 'demo-uid',
+      displayName: 'IdlerSMP',
+      bannerRef: 'https://media.test.example/banners/demo-uid.webp?v=1',
+      avatarUrl: 'https://media.test.example/avatars/demo-uid.webp?v=1',
+      isPublic: true,
+    );
+    final fakeRepo = _SpyPublicProfileRepo(
+      initial: initial,
+      saveError: const PublicProfileException('Supabase 500'),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          profileUserProvider.overrideWithValue(_MockUser()),
+          userProfileRepositoryProvider.overrideWithValue(_MockRepo()),
+          publicProfileRepositoryProvider.overrideWithValue(fakeRepo),
+          streakRepositoryProvider.overrideWithValue(
+            _FakeStreakRepo((_, _) async => StreakState.buildInitialMock()),
+          ),
+          myMissionsProvider.overrideWith(_NoopMissionsNotifier.new),
+        ],
+        child: const MaterialApp(home: EditPublicProfileScreen()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Reset banner'));
+    await tester.pump();
+    await tester.tap(find.text('Reset foto'));
+    await tester.pump();
+    await tester.tap(find.text('Simpan'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(fakeRepo.saveCalls, 1);
+    expect(fakeRepo.deleteBannerCalls, 0);
+    expect(fakeRepo.deleteAvatarCalls, 0);
+    expect(find.text('Supabase 500'), findsOneWidget);
+
+    fakeRepo.saveError = null;
+    fakeRepo.deleteError = const PublicProfileException('R2 delete 502');
+    await tester.tap(find.text('Simpan'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(fakeRepo.saveCalls, 2);
+    expect(fakeRepo.deleteBannerCalls, 1);
+    expect(fakeRepo.deleteAvatarCalls, 1);
+    expect(find.text('R2 delete 502'), findsNothing);
+    expect(find.text('Profil berhasil diperbarui'), findsOneWidget);
+    // Drain toast auto-dismiss timer so no pending timer assertion triggers.
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  test('MyStreakNotifier drops stale recordMinutes and restoreStreak across A -> null -> A', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final pendingMinutes = <Completer<StreakState>>[];
+    final pendingRestores = <Completer<StreakState>>[];
+    final repo = _AbaStreakRepo(pendingMinutes, pendingRestores);
+    final userBox = _MutableUserBox(_MockUser());
+    final container = ProviderContainer(
+      overrides: [
+        profileUserProvider.overrideWith((ref) => userBox.current),
+        streakRepositoryProvider.overrideWithValue(repo),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(myStreakProvider, (_, _) {});
+    addTearDown(sub.close);
+    await container.read(myStreakProvider.future);
+    final notifier = container.read(myStreakProvider.notifier);
+
+    final staleMinFuture = notifier.recordMinutes(5);
+    final staleMinCompleter = pendingMinutes.last;
+    userBox.current = null;
+    container.invalidate(profileUserProvider);
+    await Future<void>.delayed(Duration.zero);
+    userBox.current = _MockUser();
+    container.invalidate(profileUserProvider);
+    final fresh = await container.read(myStreakProvider.future);
+
+    staleMinCompleter.complete(
+      fresh!.copyWith(currentStreak: 99, totalXp: 9999, justLitToday: true),
+    );
+    expect(await staleMinFuture, isNull);
+    expect(container.read(myStreakProvider).valueOrNull?.currentStreak, fresh.currentStreak);
+
+    final staleRestoreFuture = notifier.restoreStreak();
+    final staleRestoreCompleter = pendingRestores.last;
+    userBox.current = null;
+    container.invalidate(profileUserProvider);
+    await Future<void>.delayed(Duration.zero);
+    userBox.current = _MockUser();
+    container.invalidate(profileUserProvider);
+    final fresh2 = await container.read(myStreakProvider.future);
+
+    staleRestoreCompleter.complete(
+      fresh2!.copyWith(currentStreak: 77, totalXp: 7777, restored: true),
+    );
+    expect(await staleRestoreFuture, isNull);
+    expect(container.read(myStreakProvider).valueOrNull?.currentStreak, fresh2.currentStreak);
+  });
+
+  testWidgets('PublicProfileScreen uses ownerStats totalWatchMinutes instead of capped history', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final fakeProfileRepo = _FakeConfiguredPublicProfileRepo();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          profileUserProvider.overrideWithValue(_MockUser()),
+          userProfileRepositoryProvider.overrideWithValue(_MockRepo()),
+          publicProfileRepositoryProvider.overrideWithValue(fakeProfileRepo),
+          streakRepositoryProvider.overrideWithValue(
+            _FakeStreakRepo((_, _) async => StreakState.buildInitialMock()),
+          ),
+          myStreakProvider.overrideWith(
+            () => _FixedStreakNotifier(
+              StreakState.fromSupabaseJson(<String, dynamic>{
+                'user_id': 'demo-uid',
+                'current_streak': 1,
+                'longest_streak': 1,
+                'total_xp': 42,
+                'level': 1,
+              }),
+            ),
+          ),
+          leaderboardProvider.overrideWith(
+            (ref, metric) async => LeaderboardSnapshot(
+              metric: metric,
+              entries: const <LeaderboardEntry>[],
+              totalPublic: 0,
+              myIsPublic: true,
+              viewerUid: 'demo-uid',
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: PublicProfileScreen(memberId: 'demo-uid')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Jam nonton'), findsOneWidget);
+    // _MockRepo reports totalWatchMinutes = 438 (7.3h -> rounds to 7h) with empty history.
+    expect(find.text('7'), findsOneWidget);
+  });
+}
+
+class _NoopMissionsNotifier extends MissionsNotifier {
+  @override
+  Future<MissionsSnapshot?> build() async =>
+      const MissionsSnapshot(userId: 'demo-uid', missions: <MissionItem>[]);
+
+  @override
+  Future<MissionsSnapshot?> refresh() async =>
+      const MissionsSnapshot(userId: 'demo-uid', missions: <MissionItem>[]);
+}
+
+class _FixedStreakNotifier extends MyStreakNotifier {
+  _FixedStreakNotifier(this._state);
+  final StreakState _state;
+  @override
+  Future<StreakState?> build() async => _state;
+}
+
+class _MutableUserBox {
+  _MutableUserBox(this.current);
+  User? current;
+}
+
+class _AbaStreakRepo extends StreakRepository {
+  _AbaStreakRepo(this._pendingMinutes, this._pendingRestores)
+    : super(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'anon',
+      );
+  final List<Completer<StreakState>> _pendingMinutes;
+  final List<Completer<StreakState>> _pendingRestores;
+
+  @override
+  Future<StreakState> fetchMyStreak(String uid) async =>
+      StreakState.fromSupabaseJson(<String, dynamic>{
+        'user_id': uid,
+        'current_streak': 2,
+        'longest_streak': 5,
+        'total_xp': 120,
+        'level': 1,
+      });
+
+  @override
+  Future<StreakState> recordWatchMinutes(String uid, int deltaMinutes) {
+    final c = Completer<StreakState>();
+    _pendingMinutes.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<StreakState> restoreMyStreak(String uid) {
+    final c = Completer<StreakState>();
+    _pendingRestores.add(c);
+    return c.future;
+  }
+}
+
+class _SpyPublicProfileRepo extends PublicProfileRepository {
+  _SpyPublicProfileRepo({
+    required this.initial,
+    this.saveError,
+  }) : super(
+         supabaseUrl: 'https://example.supabase.co',
+         supabaseAnonKey: 'anon',
+         mediaUploadUrl: 'https://worker.test.workers.dev',
+       );
+
+  final PublicProfile initial;
+  Object? saveError;
+  Object? deleteError;
+  int saveCalls = 0;
+  int deleteBannerCalls = 0;
+  int deleteAvatarCalls = 0;
+
+  @override
+  Future<PublicProfile?> fetchProfile(String userId) async => initial;
+
+  @override
+  Future<PublicProfile?> readCachedProfile(String userId) async => initial;
+
+  @override
+  Future<PublicProfile> saveProfile(PublicProfile profile) async {
+    saveCalls++;
+    final err = saveError;
+    if (err != null) throw err;
+    return profile;
+  }
+
+  @override
+  Future<void> deleteBanner() async {
+    deleteBannerCalls++;
+    final err = deleteError;
+    if (err != null) throw err;
+  }
+
+  @override
+  Future<void> deleteAvatar() async {
+    deleteAvatarCalls++;
+    final err = deleteError;
+    if (err != null) throw err;
+  }
+}
+
+class _ControlledStreakRepo extends StreakRepository {
+  _ControlledStreakRepo(this._inner, this._pending)
+    : super(
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'anon',
+      );
+  final StreakRepository _inner;
+  final List<Completer<StreakState>> _pending;
+
+  @override
+  Future<StreakState> fetchMyStreak(String uid) {
+    final c = Completer<StreakState>();
+    _pending.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<StreakState> recordWatchMinutes(String uid, int deltaMinutes) =>
+      _inner.recordWatchMinutes(uid, deltaMinutes);
 }

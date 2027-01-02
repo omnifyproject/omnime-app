@@ -72,14 +72,9 @@ class StreakRepository {
         await writeCachedStreak(merged);
         return merged;
       }
-      final notices = <CompletedMissionNotice>[
-        if (map['completed_missions'] is List)
-          for (final item in map['completed_missions'] as List)
-            if (item is Map)
-              CompletedMissionNotice.fromJson(
-                item.map((k, v) => MapEntry(k.toString(), v)),
-              ),
-      ];
+      final notices = CompletedMissionNotice.listFromJson(
+        map['completed_missions'],
+      );
       try {
         final full = await fetchMyStreak(cleanId);
         return full.copyWith(
@@ -156,13 +151,13 @@ class StreakRepository {
   }
 
   static String _cacheKeyFor(String uid) =>
-      'omnime_streak_v1_${base64Url.encode(utf8.encode(uid))}';
+      accountCacheKey('omnime_streak_v1', uid);
 
   static String _litSeenKeyFor(String uid) =>
-      'omnime_streak_lit_seen_v1_${base64Url.encode(utf8.encode(uid))}';
+      accountCacheKey('omnime_streak_lit_seen_v1', uid);
 
   static String _missionsCacheKeyFor(String uid) =>
-      'omnime_missions_v1_${base64Url.encode(utf8.encode(uid))}';
+      accountCacheKey('omnime_missions_v1', uid);
 
   Future<bool> hasSeenLitOverlay(String uid, String todayWib) async {
     final cleanId = uid.trim();
@@ -195,9 +190,7 @@ class StreakRepository {
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
-      final parsed = StreakState.fromSupabaseJson(
-        decoded.map((k, v) => MapEntry(k.toString(), v)),
-      );
+      final parsed = StreakState.fromSupabaseJson(asStringMap(decoded));
       return parsed.userId == cleanId ? parsed : null;
     } catch (_) {
       return null;
@@ -304,9 +297,7 @@ class StreakRepository {
     );
     final status = res.statusCode ?? 0;
     if (status < 200 || status >= 300 || res.data is! Map) return null;
-    return PublicUserStats.fromSupabaseJson(
-      (res.data as Map).map((k, v) => MapEntry(k.toString(), v)),
-    );
+    return PublicUserStats.fromSupabaseJson(asStringMap(res.data as Map));
   }
 
   Future<MissionsSnapshot?> readCachedMissions(String uid) async {
@@ -319,7 +310,7 @@ class StreakRepository {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
       final parsed = MissionsSnapshot.fromSupabaseJson(
-        decoded.map((k, v) => MapEntry(k.toString(), v)),
+        asStringMap(decoded),
         userId: cleanId,
       );
       return parsed.userId == cleanId ? parsed : null;

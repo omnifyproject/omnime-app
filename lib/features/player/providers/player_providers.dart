@@ -91,9 +91,7 @@ final episodeStreamProvider = FutureProvider.autoDispose
   return live;
 });
 
-/// Manages the global in-app draggable Floating PiP mini-player (`08b / Mode Popup`)
-/// across all screens, owning the handed-off live `VideoPlayerController` so
-/// video & audio continue seamlessly without freezing or rebuffering.
+/// Owns the handed-off `VideoPlayerController` while floating PiP is active.
 class FloatingPipNotifier extends StateNotifier<FloatingPipSession?> {
   FloatingPipNotifier({
     StreakRepository? streakRepo,

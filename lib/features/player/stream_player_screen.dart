@@ -184,9 +184,7 @@ class _StreamPlayerScreenState extends ConsumerState<StreamPlayerScreen>
   bool _armedToRefresh = false;
   int? _lastCenteredEpisodeNumber;
 
-  /// Episode ids whose stream URL was already warmed ahead of playback, so
-  /// pressing "next episode" (or auto-next) resolves from cache instead of a
-  /// cold 6s backend scrape.
+  // Prefetched episode ids avoid a cold backend scrape on auto-next.
   final Set<String> _prefetchedStreamIds = <String>{};
 
   VideoPlayerController? _videoController;

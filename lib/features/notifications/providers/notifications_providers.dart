@@ -171,9 +171,7 @@ final isAnimeMutedProvider = Provider.family<bool, String>((ref, animeId) {
   return ref.watch(mutedAnimeIdsProvider).contains(clean);
 });
 
-/// Builds the real-time notification feed from live Home feed (latest releases,
-/// donghua updates, today's schedule, newly added movies) prioritized by the
-/// user's Firestore saved anime list.
+/// Notification feed built from live Home sections, prioritized by saved anime.
 final notificationItemsProvider = Provider<List<OmnimeNotificationItem>>((ref) {
   final feed = ref.watch(homeFeedProvider).valueOrNull;
   if (feed == null) return const <OmnimeNotificationItem>[];
