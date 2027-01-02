@@ -4,8 +4,6 @@ Template Worker untuk upload, hapus, dan penyajian banner serta foto profil WebP
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/omnifyproject/omnime-app/tree/main/workers/media-worker)
 
-Folder `workers/media-worker` masuk ke branch `main` saat rilis stabil `v1.1.0`. Selama pra-rilis, ganti `main` pada URL tombol di atas dengan `fix/high-priority-hardening`.
-
 ## Mode Penyajian
 - **Zero-domain (default)**: jangan tambahkan `MEDIA_PUBLIC_BASE_URL`. Worker menyajikan gambar lewat `GET` / `HEAD /media/banners/{uid}.webp` dan `/media/avatars/{uid}.webp` melalui entrypoint `MediaOrigin` dengan Workers Caching (`max-age=300, s-maxage=300`, `ETag`, `Cache-Tag`). `POST` dan `DELETE` memanggil `await ctx.cache.purge({ tags })`.
 - **Custom Domain (opsional, disarankan saat trafik tinggi)**: tambahkan `MEDIA_PUBLIC_BASE_URL = "https://media.domainkamu.com"` pada **Variables and Secrets** Worker (setelah terhubung ke bucket R2). File memakai `Cache-Control: public, max-age=31536000, immutable` dengan query `?v=<ts>`, `/media/*` otomatis mengembalikan `404`, dan baca gambar tidak memakai kuota request Worker.

@@ -152,8 +152,6 @@ Tempel nilai SHA-1 (dan SHA-256) tersebut di **Firebase Console -> Project Setti
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/omnifyproject/omnime-app/tree/main/workers/media-worker)
 
-   *(Folder `workers/media-worker` masuk ke `main` saat rilis stabil `v1.1.0`; selama pra-rilis, ganti `main` dengan `fix/high-priority-hardening` pada URL tombol.)*
-
 ### 5. Jalankan di perangkat (dengan atau tanpa backend custom)
 
 Aktifkan **USB Debugging** di HP Android, sambungkan via kabel USB, lalu jalankan:
