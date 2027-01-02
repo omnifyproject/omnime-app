@@ -7,8 +7,8 @@ Template Worker untuk upload, hapus, dan penyajian banner serta foto profil WebP
 Folder `workers/media-worker` masuk ke branch `main` saat rilis stabil `v1.1.0`. Selama pra-rilis, ganti `main` pada URL tombol di atas dengan `fix/high-priority-hardening`.
 
 ## Mode Penyajian
-- **Zero-domain (default)**: biarkan `MEDIA_PUBLIC_BASE_URL = ""`. Worker menyajikan gambar lewat `GET` / `HEAD /media/banners/{uid}.webp` dan `/media/avatars/{uid}.webp` melalui entrypoint `MediaOrigin` dengan Workers Caching (`max-age=300, s-maxage=300`, `ETag`, `Cache-Tag`). `POST` dan `DELETE` memanggil `ctx.cache.purge({ tags })`.
-- **Custom Domain (opsional, disarankan saat trafik tinggi)**: isi `MEDIA_PUBLIC_BASE_URL = "https://media.domainkamu.com"` yang terhubung langsung ke bucket R2. File memakai `Cache-Control: public, max-age=31536000, immutable` dengan query `?v=<ts>` dan tidak memakai kuota request Worker untuk baca gambar.
+- **Zero-domain (default)**: jangan tambahkan `MEDIA_PUBLIC_BASE_URL`. Worker menyajikan gambar lewat `GET` / `HEAD /media/banners/{uid}.webp` dan `/media/avatars/{uid}.webp` melalui entrypoint `MediaOrigin` dengan Workers Caching (`max-age=300, s-maxage=300`, `ETag`, `Cache-Tag`). `POST` dan `DELETE` memanggil `await ctx.cache.purge({ tags })`.
+- **Custom Domain (opsional, disarankan saat trafik tinggi)**: tambahkan `MEDIA_PUBLIC_BASE_URL = "https://media.domainkamu.com"` pada **Variables and Secrets** Worker (setelah terhubung ke bucket R2). File memakai `Cache-Control: public, max-age=31536000, immutable` dengan query `?v=<ts>`, `/media/*` otomatis mengembalikan `404`, dan baca gambar tidak memakai kuota request Worker.
 
 Upload dan hapus (`POST`/`DELETE /banner` maks. 500 KB, `/avatar` maks. 150 KB) wajib membawa Firebase ID Token (`RS256` non-anonim), hanya menerima WebP statis (maks. 2048px), memakai rate limiter fail-closed (2 req/10 detik), cooldown 10 detik per user pada `POST`, lalu menimpa objek lama agar tidak meninggalkan file yatim.
 

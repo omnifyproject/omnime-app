@@ -35,4 +35,4 @@ enabled = true
 
 [vars]
 FIREBASE_PROJECT_ID = "GANTI_DENGAN_FIREBASE_PROJECT_ID"
-MEDIA_PUBLIC_BASE_URL = ""
+# Opsional (custom domain R2): tambahkan MEDIA_PUBLIC_BASE_URL di Variables and Secrets setelah deploy.
