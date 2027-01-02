@@ -67,7 +67,8 @@ begin
      or p_uid = ''
      or v_iss is null
      or (auth.jwt() ->> 'sub') is distinct from p_uid
-     or coalesce(auth.jwt() ->> 'iss', '') <> v_iss then
+     or coalesce(auth.jwt() ->> 'iss', '') <> v_iss
+     or coalesce(auth.jwt() -> 'firebase' ->> 'sign_in_provider', '') = 'anonymous' then
     raise insufficient_privilege using message = 'An active watch account is required';
   end if;
 end;
@@ -1880,7 +1881,10 @@ declare
   v_allowed boolean := false;
   v_row record;
 begin
-  if v_expected_iss is null or v_iss <> v_expected_iss or v_sub = '' then
+  if v_expected_iss is null
+     or v_iss <> v_expected_iss
+     or v_sub = ''
+     or coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') = 'anonymous' then
     raise insufficient_privilege using message = 'An active account is required';
   end if;
   if p_uid is null or char_length(p_uid) not between 1 and 128 or p_uid !~ '^[A-Za-z0-9_-]+$' then
@@ -1926,7 +1930,10 @@ declare
   v_my_entry jsonb := null;
   v_my_is_public boolean := false;
 begin
-  if v_expected_iss is null or v_iss <> v_expected_iss or v_sub = '' then
+  if v_expected_iss is null
+     or v_iss <> v_expected_iss
+     or v_sub = ''
+     or coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') = 'anonymous' then
     raise insufficient_privilege using message = 'An active account is required';
   end if;
 
