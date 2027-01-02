@@ -538,9 +538,8 @@ extension _StreamPlayerEngine on _StreamPlayerScreenState {
 
     VideoPlayerController? nextController;
     try {
-      final androidViewType = DeviceControlsService.isAndroid
-          ? VideoViewType.platformView
-          : VideoViewType.textureView;
+      // textureView keeps video inside Flutter's layer tree so BackdropFilter glass blurs it without Hybrid Composition jank.
+      const androidViewType = VideoViewType.textureView;
       if (file == null) {
         if (NetworkSecurityService.liveStatus.value.isBlocked) {
           throw const NetworkSecurityBlockedException(NetworkSecurityStatus());

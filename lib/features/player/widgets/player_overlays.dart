@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -580,7 +579,7 @@ class _LandscapeEpisodeDrawerState extends State<LandscapeEpisodeDrawer> {
             left: Radius.circular(24),
           ),
           child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            filter: LiquidGlassSurface.sharedBlur(18),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: const Color(0xFF101420).withValues(alpha: 0.92),
@@ -738,6 +737,7 @@ class _LandscapeEpisodeDrawerState extends State<LandscapeEpisodeDrawer> {
                                       OmnimeArtwork(
                                         imageUrl: ep.thumbnailUrl ??
                                             widget.fallbackBannerUrl,
+                                        memCacheWidth: OmnimeArtwork.cardCacheWidth,
                                         assetPath: widget.fallbackAssetBanner,
                                         fit: BoxFit.cover,
                                       ),
@@ -903,6 +903,7 @@ Future<AnimeEpisode?> showPlayerEpisodesSheet(
                                     OmnimeArtwork(
                                       imageUrl:
                                           ep.thumbnailUrl ?? fallbackBannerUrl,
+                                      memCacheWidth: OmnimeArtwork.cardCacheWidth,
                                       assetPath: fallbackAssetBanner,
                                       fit: BoxFit.cover,
                                     ),

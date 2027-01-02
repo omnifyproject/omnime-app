@@ -68,6 +68,7 @@ class DiscoverTrendingTicketsRail extends StatelessWidget {
                               OmnimeArtwork(
                                 imageUrl: item.posterUrl,
                                 assetPath: item.assetPoster,
+                                memCacheWidth: OmnimeArtwork.cardCacheWidth,
                                 fit: BoxFit.cover,
                               ),
                               Positioned(
@@ -530,6 +531,7 @@ class _EpisodeStripCard extends StatelessWidget {
                     OmnimeArtwork(
                       imageUrl: item.posterUrl,
                       assetPath: item.assetPoster,
+                      memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                       fit: BoxFit.cover,
                     ),
                     Positioned(
@@ -667,6 +669,7 @@ class DiscoverUpcomingRail extends StatelessWidget {
                           OmnimeArtwork(
                             imageUrl: item.posterUrl,
                             assetPath: item.assetPoster,
+                            memCacheWidth: OmnimeArtwork.cardCacheWidth,
                             fit: BoxFit.cover,
                           ),
                           Positioned(

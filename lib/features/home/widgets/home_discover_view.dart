@@ -53,7 +53,7 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
   final ValueNotifier<double> _pullOffset = ValueNotifier<double>(0.0);
 
   Timer? _heroAutoTimer;
-  int _heroPage = 0;
+  final ValueNotifier<int> _heroPage = ValueNotifier<int>(0);
   int _heroCount = 0;
   bool _heroUserDragging = false;
   bool _manualRefreshing = false;
@@ -69,6 +69,7 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
   @override
   void dispose() {
     _heroAutoTimer?.cancel();
+    _heroPage.dispose();
     _pullOffset.dispose();
     _heroController.dispose();
     super.dispose();
@@ -78,13 +79,14 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
     _heroAutoTimer?.cancel();
     _heroAutoTimer = Timer.periodic(const Duration(milliseconds: 4000), (_) {
       if (!mounted ||
+          !TickerMode.of(context) ||
           _heroUserDragging ||
           _manualRefreshing ||
           _heroCount <= 1 ||
           !_heroController.hasClients) {
         return;
       }
-      final next = (_heroPage + 1) % _heroCount;
+      final next = (_heroPage.value + 1) % _heroCount;
       _heroController.animateToPage(
         next,
         duration: const Duration(milliseconds: 550),
@@ -203,8 +205,8 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
       if (mounted) {
         setState(() {
           _manualRefreshing = false;
-          _heroPage = 0;
         });
+        _heroPage.value = 0;
         if (_heroController.hasClients) {
           _heroController.jumpToPage(0);
         }
@@ -255,9 +257,6 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
 
               final heroItems = feed.heroItems;
               _heroCount = heroItems.length;
-              final safeHeroIndex = heroItems.isEmpty
-                  ? 0
-                  : _heroPage.clamp(0, heroItems.length - 1);
 
               return Stack(
                 key: const ValueKey('home_feed_loaded'),
@@ -291,13 +290,13 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
                               background: DiscoverHeroCarousel(
                                 items: heroItems,
                                 controller: _heroController,
-                                currentIndex: safeHeroIndex,
+                                currentIndexListenable: _heroPage,
                                 onDragStateChanged: (dragging) {
                                   _heroUserDragging = dragging;
                                   if (!dragging) _startHeroAutoTimer();
                                 },
                                 onPageChanged: (index) =>
-                                    setState(() => _heroPage = index),
+                                    _heroPage.value = index,
                                 onWatch: (item) => _openPlayer(
                                   context,
                                   item,
@@ -538,7 +537,7 @@ class _HomeDiscoverViewState extends ConsumerState<HomeDiscoverView> {
               behavior: HitTestBehavior.opaque,
               child: LiquidGlassSurface(
                 borderRadius: BorderRadius.circular(9999),
-                blurSigma: 18,
+                blurSigma: 6.0,
                 padding: EdgeInsets.zero,
                 tintColor: const Color(0xFF0E1629).withValues(alpha: 0.62),
                 child: SizedBox(

@@ -50,6 +50,7 @@ class PlayerVisualEpisodeCard extends StatelessWidget {
             OmnimeArtwork(
               imageUrl: imageUrl,
               assetPath: assetPath,
+              memCacheWidth: OmnimeArtwork.cardCacheWidth,
               fit: BoxFit.cover,
             ),
             DecoratedBox(
@@ -172,6 +173,7 @@ class PlayerStoryRelationCard extends StatelessWidget {
                 height: 62,
                 child: OmnimeArtwork(
                   imageUrl: relation.posterUrl,
+                  memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                   fit: BoxFit.cover,
                 ),
               ),
@@ -274,6 +276,7 @@ class PlayerVerticalEpisodeRow extends StatelessWidget {
                     OmnimeArtwork(
                       imageUrl: imageUrl,
                       assetPath: assetPath,
+                      memCacheWidth: OmnimeArtwork.cardCacheWidth,
                       fit: BoxFit.cover,
                     ),
                     DecoratedBox(

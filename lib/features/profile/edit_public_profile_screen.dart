@@ -359,6 +359,7 @@ class _EditPublicProfileScreenState
                         height: 58,
                         child: OmnimeArtwork(
                           imageUrl: item.posterUrl,
+                          memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                           fit: BoxFit.cover,
                         ),
                       ),
@@ -970,6 +971,7 @@ class _EditPublicProfileScreenState
                                             height: 54,
                                             child: OmnimeArtwork(
                                               imageUrl: pick.posterUrl,
+                                              memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                                               fit: BoxFit.cover,
                                             ),
                                           ),

@@ -34,8 +34,9 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
   static const double _cardWidth = 216.0;
   static const double _cardHeight = 122.0;
 
-  double _rightOffset = 14.0;
-  double _bottomOffset = 104.0;
+  final ValueNotifier<Offset> _offset = ValueNotifier<Offset>(
+    const Offset(14.0, 104.0),
+  );
   StreamSubscription<String>? _pipActionSub;
 
   @override
@@ -51,6 +52,7 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
   @override
   void dispose() {
     _pipActionSub?.cancel();
+    _offset.dispose();
     super.dispose();
   }
 
@@ -193,7 +195,22 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
         );
       }
     });
-    final session = ref.watch(floatingPipProvider);
+    final session = ref.watch(
+      floatingPipProvider.select(
+        (s) => s == null
+            ? null
+            : (
+                animeId: s.animeId,
+                animeTitle: s.animeTitle,
+                episodeNumber: s.episodeNumber,
+                isPlaying: s.isPlaying,
+                posterUrl: s.posterUrl,
+                bannerUrl: s.bannerUrl,
+                assetBanner: s.assetBanner,
+                assetPoster: s.assetPoster,
+              ),
+      ),
+    );
     if (session == null) return const SizedBox.shrink();
 
     final liveController =
@@ -204,45 +221,47 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
     return ValueListenableBuilder<bool>(
       valueListenable: DeviceControlsService.inSystemPipMode,
       builder: (context, inSystemPip, _) {
-        final videoOrBannerSurface = Stack(
-          fit: StackFit.expand,
-          children: [
-            if (hasLiveVideo)
-              ClipRect(
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  child: SizedBox(
-                    width: liveController.value.size.width > 0
-                        ? liveController.value.size.width
-                        : 1280,
-                    height: liveController.value.size.height > 0
-                        ? liveController.value.size.height
-                        : 720,
-                    child: VideoPlayer(liveController),
+        final videoOrBannerSurface = RepaintBoundary(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (hasLiveVideo)
+                ClipRect(
+                  child: FittedBox(
+                    fit: BoxFit.cover,
+                    child: SizedBox(
+                      width: liveController.value.size.width > 0
+                          ? liveController.value.size.width
+                          : 1280,
+                      height: liveController.value.size.height > 0
+                          ? liveController.value.size.height
+                          : 720,
+                      child: VideoPlayer(liveController),
+                    ),
+                  ),
+                )
+              else
+                OmnimeBlurredVideoBackdrop(
+                  bannerUrl: session.bannerUrl,
+                  posterUrl: session.posterUrl,
+                  assetBanner: session.assetBanner,
+                  assetPoster: session.assetPoster,
+                ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: inSystemPip ? 0.16 : 0.56),
+                      Colors.black.withValues(alpha: 0.10),
+                      Colors.black.withValues(alpha: inSystemPip ? 0.58 : 0.78),
+                    ],
                   ),
                 ),
-              )
-            else
-              OmnimeBlurredVideoBackdrop(
-                bannerUrl: session.bannerUrl,
-                posterUrl: session.posterUrl,
-                assetBanner: session.assetBanner,
-                assetPoster: session.assetPoster,
               ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: inSystemPip ? 0.16 : 0.56),
-                    Colors.black.withValues(alpha: 0.10),
-                    Colors.black.withValues(alpha: inSystemPip ? 0.58 : 0.78),
-                  ],
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         );
 
         if (inSystemPip) {
@@ -268,16 +287,12 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                       ),
                     ),
                   ),
-                  Positioned(
+                  const Positioned(
                     left: 0,
                     right: 0,
                     bottom: 0,
                     height: 3,
-                    child: LinearProgressIndicator(
-                      value: session.progress,
-                      backgroundColor: Colors.white.withValues(alpha: 0.20),
-                      color: OmnimeColors.primaryBlue,
-                    ),
+                    child: _PipProgressBar(),
                   ),
                 ],
               ),
@@ -293,43 +308,37 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                 .clamp(minBottom, 900.0);
         final maxRight = (size.width - _cardWidth - 12.0).clamp(12.0, 900.0);
 
-        final clampedRight = _rightOffset.clamp(12.0, maxRight);
-        final clampedBottom = _bottomOffset.clamp(minBottom, maxBottom);
-
-        return Positioned(
-          right: clampedRight,
-          bottom: clampedBottom,
-          child: Material(
-            type: MaterialType.transparency,
-            child: GestureDetector(
-              onPanUpdate: (details) {
-                setState(() {
-                  _rightOffset =
-                      (_rightOffset - details.delta.dx).clamp(12.0, maxRight);
-                  _bottomOffset = (_bottomOffset - details.delta.dy)
-                      .clamp(minBottom, maxBottom);
-                });
-              },
-              onTap: _expandBackToPlayer,
-              child: Container(
-                width: _cardWidth,
-                height: _cardHeight,
-                decoration: BoxDecoration(
-                  color: Colors.black,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    width: 1.2,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
+        final pipCard = Material(
+          type: MaterialType.transparency,
+          child: GestureDetector(
+            onPanUpdate: (details) {
+              final cur = _offset.value;
+              _offset.value = Offset(
+                (cur.dx - details.delta.dx).clamp(12.0, maxRight),
+                (cur.dy - details.delta.dy).clamp(minBottom, maxBottom),
+              );
+            },
+            onTap: _expandBackToPlayer,
+            child: Container(
+              width: _cardWidth,
+              height: _cardHeight,
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.24),
+                  width: 1.2,
                 ),
-                clipBehavior: Clip.antiAlias,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.65),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: BackdropGroup(
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -394,6 +403,7 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                           child: LiquidGlassSurface(
                             borderRadius: BorderRadius.circular(9999),
                             blurSigma: 5.0,
+                            grouped: true,
                             refraction: 0.85,
                             dispersion: 0.55,
                             tintAlpha: 0.36,
@@ -432,32 +442,16 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            formatPlayerClock(
-                              Duration(seconds: session.positionSeconds),
-                            ),
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.88),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
+                          const _PipClockLabel(),
                         ],
                       ),
                     ),
-                    Positioned(
+                    const Positioned(
                       left: 0,
                       right: 0,
                       bottom: 0,
                       height: 3,
-                      child: LinearProgressIndicator(
-                        value: session.progress,
-                        backgroundColor: Colors.white.withValues(alpha: 0.20),
-                        color: OmnimeColors.primaryBlue,
-                      ),
+                      child: _PipProgressBar(),
                     ),
                   ],
                 ),
@@ -465,7 +459,55 @@ class _FloatingPipOverlayState extends ConsumerState<FloatingPipOverlay> {
             ),
           ),
         );
+
+        return ValueListenableBuilder<Offset>(
+          valueListenable: _offset,
+          child: pipCard,
+          builder: (context, offset, child) {
+            return Positioned(
+              right: offset.dx.clamp(12.0, maxRight),
+              bottom: offset.dy.clamp(minBottom, maxBottom),
+              child: child!,
+            );
+          },
+        );
       },
+    );
+  }
+}
+
+class _PipClockLabel extends ConsumerWidget {
+  const _PipClockLabel();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final posSec = ref.watch(
+      floatingPipProvider.select((s) => s?.positionSeconds ?? 0),
+    );
+    return Text(
+      formatPlayerClock(Duration(seconds: posSec)),
+      style: TextStyle(
+        color: Colors.white.withValues(alpha: 0.88),
+        fontSize: 10,
+        fontWeight: FontWeight.w700,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+class _PipProgressBar extends ConsumerWidget {
+  const _PipProgressBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final progress = ref.watch(
+      floatingPipProvider.select((s) => s?.progress ?? 0.0),
+    );
+    return LinearProgressIndicator(
+      value: progress,
+      backgroundColor: Colors.white.withValues(alpha: 0.20),
+      color: OmnimeColors.primaryBlue,
     );
   }
 }
@@ -486,7 +528,8 @@ class _PipTinyOrb extends StatelessWidget {
         height: 26,
         child: LiquidGlassSurface(
           borderRadius: BorderRadius.circular(9999),
-          blurSigma: 4.5,
+          blurSigma: 5.0,
+          grouped: true,
           refraction: 0.85,
           dispersion: 0.55,
           tintAlpha: 0.34,

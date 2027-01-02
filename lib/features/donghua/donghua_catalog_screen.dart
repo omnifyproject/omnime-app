@@ -1023,6 +1023,7 @@ class _DonghuaFeaturedCard extends ConsumerWidget {
                   color: OmnimeColors.surfaceElevated,
                   child: OmnimeArtwork(
                     imageUrl: artworkUrl,
+                    memCacheWidth: OmnimeArtwork.heroCacheWidth,
                     assetPath: detail?.assetBanner ??
                         anime.assetBanner ??
                         anime.assetPoster,
@@ -1311,6 +1312,7 @@ class _DonghuaPosterCard extends StatelessWidget {
                 children: [
                   OmnimeArtwork(
                     imageUrl: anime.posterUrl ?? anime.bannerUrl,
+                    memCacheWidth: OmnimeArtwork.cardCacheWidth,
                     assetPath: anime.assetPoster,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
@@ -1486,6 +1488,7 @@ class _GroupedDonghuaListCard extends StatelessWidget {
                         clipBehavior: Clip.antiAlias,
                         child: OmnimeArtwork(
                           imageUrl: anime.posterUrl ?? anime.bannerUrl,
+                          memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                           assetPath: anime.assetPoster,
                           fit: BoxFit.cover,
                         ),

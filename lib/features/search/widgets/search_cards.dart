@@ -82,6 +82,9 @@ class _SearchPoster extends StatelessWidget {
     height: height,
     child: OmnimeArtwork(
       imageUrl: anime.posterUrl ?? anime.bannerUrl,
+      memCacheWidth: width <= 80
+          ? OmnimeArtwork.thumbCacheWidth
+          : OmnimeArtwork.cardCacheWidth,
       assetPath: anime.assetPoster,
       fit: BoxFit.cover,
     ),
@@ -204,6 +207,7 @@ class _PicksState extends State<_Picks> {
                                     OmnimeArtwork(
                                       imageUrl:
                                           pick.posterUrl ?? pick.bannerUrl,
+                                      memCacheWidth: OmnimeArtwork.cardCacheWidth,
                                       assetPath:
                                           pick.assetPoster ?? pick.assetBanner,
                                       alignment: const Alignment(0, -.45),

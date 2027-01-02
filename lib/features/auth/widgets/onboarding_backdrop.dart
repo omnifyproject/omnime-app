@@ -123,6 +123,7 @@ class _CollagePosterTile extends StatelessWidget {
       ),
       child: Image.asset(
         assetPath,
+        cacheWidth: 480,
         fit: BoxFit.cover,
         filterQuality: FilterQuality.medium,
       ),

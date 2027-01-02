@@ -2,29 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-/// Shared compiled GLSL FragmentProgram cache for true GPU iOS 26 Liquid Glass.
-abstract final class LiquidGlassShaderCache {
-  static ui.FragmentProgram? _program;
-  static Future<ui.FragmentProgram?>? _loading;
-
-  static ui.FragmentProgram? get program => _program;
-
-  static Future<ui.FragmentProgram?> ensureLoaded() {
-    if (_program != null) return Future<ui.FragmentProgram?>.value(_program);
-    if (!ui.ImageFilter.isShaderFilterSupported) {
-      return Future<ui.FragmentProgram?>.value(null);
-    }
-    return _loading ??= ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag')
-        .then<ui.FragmentProgram?>((prog) {
-      _program = prog;
-      return prog;
-    }).catchError((Object _) => null);
-  }
-}
-
-/// GPU-accelerated frosted glass surface using `shaders/liquid_glass.frag` on
-/// Impeller and cleanly falling back to `ImageFilter.blur` in software/Skia tests.
-class LiquidGlassSurface extends StatefulWidget {
+/// Frosted Liquid Glass surface backed by cached `ImageFilter.blur` passes.
+class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({
     super.key,
     required this.child,
@@ -37,9 +16,24 @@ class LiquidGlassSurface extends StatefulWidget {
     this.dispersion = 0.55,
     this.tintAlpha = 0.28,
     this.showShadow = true,
-    // Native ImageFilter.blur avoids Impeller OpenGL ES UV-flip ghosting across Android GPUs.
-    this.enableRefractionShader = false,
+    // Set true only for non-overlapping, non-fading clusters inside a BackdropGroup (see Flutter #196726).
+    this.grouped = false,
   });
+
+  static final Map<double, ui.ImageFilter> _blurCache =
+      <double, ui.ImageFilter>{};
+
+  static ui.ImageFilter sharedBlur(double sigma) {
+    final key = (sigma.clamp(0.5, 40.0) * 2.0).round() / 2.0;
+    return _blurCache.putIfAbsent(
+      key,
+      () => ui.ImageFilter.blur(
+        sigmaX: key,
+        sigmaY: key,
+        tileMode: ui.TileMode.clamp,
+      ),
+    );
+  }
 
   final Widget child;
   final BorderRadius borderRadius;
@@ -51,78 +45,51 @@ class LiquidGlassSurface extends StatefulWidget {
   final double dispersion;
   final double tintAlpha;
   final bool showShadow;
-  final bool enableRefractionShader;
-
-  @override
-  State<LiquidGlassSurface> createState() => _LiquidGlassSurfaceState();
-}
-
-class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
-  ui.FragmentShader? _shader;
-  ui.ImageFilter? _cachedBlurFilter;
-  double? _cachedBlurSigma;
-
-  @override
-  void initState() {
-    super.initState();
-    _initShader();
-  }
-
-  Future<void> _initShader() async {
-    if (!widget.enableRefractionShader) return;
-    final program = await LiquidGlassShaderCache.ensureLoaded();
-    if (program == null || !mounted || !widget.enableRefractionShader) return;
-    setState(() {
-      _shader = program.fragmentShader();
-    });
-  }
-
-  @override
-  void dispose() {
-    _shader?.dispose();
-    super.dispose();
-  }
-
-  ui.ImageFilter _buildFilter(double dpr) {
-    final shader = widget.enableRefractionShader ? _shader : null;
-    if (shader == null || !ui.ImageFilter.isShaderFilterSupported) {
-      final sigma = (widget.blurSigma * 2.2).clamp(6.0, 20.0);
-      if (_cachedBlurFilter == null || _cachedBlurSigma != sigma) {
-        _cachedBlurSigma = sigma;
-        _cachedBlurFilter = ui.ImageFilter.blur(
-          sigmaX: sigma,
-          sigmaY: sigma,
-          tileMode: ui.TileMode.clamp,
-        );
-      }
-      return _cachedBlurFilter!;
-    }
-
-    final radiusPx = (widget.borderRadius.topLeft.x * dpr).clamp(4.0, 200.0);
-    final blurPx = (widget.blurSigma * dpr * 0.65).clamp(1.0, 12.0);
-    // indices 0 & 1 are u_size (populated automatically by Impeller)
-    shader.setFloat(2, radiusPx);
-    shader.setFloat(3, widget.refraction);
-    shader.setFloat(4, widget.dispersion);
-    shader.setFloat(5, widget.tintAlpha);
-    shader.setFloat(6, blurPx);
-
-    // Single-pass shader filter avoids Impeller compose(shader, blur) origin
-    // mismatch that caused edge slivers on compact circular buttons.
-    return ui.ImageFilter.shader(shader);
-  }
+  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final usesGpuShader = widget.enableRefractionShader &&
-        _shader != null &&
-        ui.ImageFilter.isShaderFilterSupported;
+    final filter = sharedBlur((blurSigma * 1.6).clamp(6.0, 12.0));
+    final content = CustomPaint(
+      foregroundPainter: _SingleSpecularRimPainter(
+        borderRadius: borderRadius,
+        strokeWidth: borderWidth,
+        rimGradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: [0.0, 0.26, 0.70, 1.0],
+          colors: [
+            Color(0xD4FFFFFF), // 83% crisp top-left glass catchlight
+            Color(0x38FFFFFF), // 22% smooth falloff
+            Color(0x21FFFFFF), // 13% lower mid
+            Color(0x8FCCE3FF), // 56% cool ice-blue refraction catchlight
+          ],
+        ),
+      ),
+      child: Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: tintColor,
+          borderRadius: borderRadius,
+          gradient: LinearGradient(
+            begin: const Alignment(-0.22, -1.0),
+            end: const Alignment(0.24, 1.0),
+            stops: const [0.0, 0.44, 1.0],
+            colors: [
+              Colors.white.withValues(alpha: 0.14),
+              Colors.white.withValues(alpha: 0.02),
+              const Color(0xFF7CB2FF).withValues(alpha: 0.10),
+            ],
+          ),
+        ),
+        child: child,
+      ),
+    );
 
     return Container(
-      decoration: widget.showShadow
+      decoration: showShadow
           ? BoxDecoration(
-              borderRadius: widget.borderRadius,
+              borderRadius: borderRadius,
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.54),
@@ -139,46 +106,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
             )
           : null,
       child: ClipRRect(
-        borderRadius: widget.borderRadius,
-        child: BackdropFilter(
-          filter: _buildFilter(dpr),
-          child: CustomPaint(
-            foregroundPainter: _SingleSpecularRimPainter(
-              borderRadius: widget.borderRadius,
-              strokeWidth: widget.borderWidth,
-              rimGradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                stops: [0.0, 0.26, 0.70, 1.0],
-                colors: [
-                  Color(0xD4FFFFFF), // 83% crisp top-left glass catchlight
-                  Color(0x38FFFFFF), // 22% smooth falloff
-                  Color(0x21FFFFFF), // 13% lower mid
-                  Color(0x8FCCE3FF), // 56% cool ice-blue refraction catchlight
-                ],
-              ),
-            ),
-            child: Container(
-              padding: widget.padding,
-              decoration: BoxDecoration(
-                color: usesGpuShader ? Colors.transparent : widget.tintColor,
-                borderRadius: widget.borderRadius,
-                gradient: LinearGradient(
-                  begin: const Alignment(-0.22, -1.0),
-                  end: const Alignment(0.24, 1.0),
-                  stops: const [0.0, 0.44, 1.0],
-                  colors: [
-                    Colors.white.withValues(alpha: usesGpuShader ? 0.11 : 0.14),
-                    Colors.white.withValues(alpha: 0.02),
-                    const Color(0xFF7CB2FF)
-                        .withValues(alpha: usesGpuShader ? 0.08 : 0.10),
-                  ],
-                ),
-              ),
-              child: widget.child,
-            ),
-          ),
-        ),
+        borderRadius: borderRadius,
+        child: grouped
+            ? BackdropFilter.grouped(filter: filter, child: content)
+            : BackdropFilter(filter: filter, child: content),
       ),
     );
   }
@@ -317,11 +248,7 @@ class OmnimeGlassSheetFrame extends StatelessWidget {
             child: ClipRRect(
               borderRadius: topRadius,
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(
-                  sigmaX: 24,
-                  sigmaY: 24,
-                  tileMode: ui.TileMode.clamp,
-                ),
+                filter: LiquidGlassSurface.sharedBlur(20),
                 child: CustomPaint(
                   foregroundPainter: _SheetTopRimPainter(
                     radius: 28,

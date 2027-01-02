@@ -777,6 +777,7 @@ class _CatalogPosterCard extends StatelessWidget {
               color: OmnimeColors.surfaceElevated,
               child: OmnimeArtwork(
                 imageUrl: anime.posterUrl ?? anime.bannerUrl,
+                memCacheWidth: OmnimeArtwork.cardCacheWidth,
                 assetPath: anime.assetPoster,
                 fit: BoxFit.cover,
               ),

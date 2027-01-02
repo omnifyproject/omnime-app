@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/widgets/liquid_glass.dart';
 import 'streak_flame.dart';
 
 /// Displays a full-screen blurred ignition celebration when a user lights
@@ -137,7 +137,7 @@ class _StreakIgnitionOverlayState extends State<_StreakIgnitionOverlay>
           fit: StackFit.expand,
           children: [
             BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              filter: LiquidGlassSurface.sharedBlur(18),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(

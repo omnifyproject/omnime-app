@@ -28,6 +28,16 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
         !_autoNextDismissed &&
         (!hasError || _nearEof) &&
         !_isSwitchingResolution;
+    final showChrome = !inSystemPip && _controlsVisible && !_isLocked;
+    final showCenterControls = showChrome &&
+        !_isSwitchingResolution &&
+        !(_isBuffering || (!_playingOfflineFile && streamAsync.isLoading)) &&
+        !hasError &&
+        !_showDoubleTapRipple &&
+        !_showBrightnessHud &&
+        !_showVolumeHud &&
+        !_usingWebEmbed;
+    final showScrubber = showChrome && !_usingWebEmbed;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -73,7 +83,8 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
           children: [
             Container(
               color: Colors.black,
-              child: AnimatedSwitcher(
+              child: RepaintBoundary(
+                child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 260),
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeInCubic,
@@ -133,6 +144,7 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                               assetPoster: detail.assetPoster,
                             ),
                           ),
+                ),
               ),
             ),
             if (!isLandscape && !inSystemPip && topInset > 0)
@@ -197,22 +209,27 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                   ),
                 ),
               ),
-            if (!inSystemPip && _controlsVisible && !_isLocked) ...[
+            if (!inSystemPip) ...[
               Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
                 height: isLandscape ? 86 : (topInset + 64),
                 child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.78),
-                          Colors.transparent,
-                        ],
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showChrome ? 1.0 : 0.0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.78),
+                            Colors.transparent,
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -224,15 +241,20 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                 right: 0,
                 height: isLandscape ? 98 : 74,
                 child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.84),
-                          Colors.transparent,
-                        ],
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showChrome ? 1.0 : 0.0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.84),
+                            Colors.transparent,
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -246,12 +268,22 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                   color: Colors.black.withValues(alpha: 0.48),
                 ),
               ),
-            if (!inSystemPip && _controlsVisible && !_isLocked)
+            if (!inSystemPip)
               Positioned(
                 top: isLandscape ? 14 : (topInset + 8),
                 left: isLandscape ? 20 : 12,
                 right: isLandscape ? 20 : 12,
-                child: SafeArea(
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showChrome ? 1.0 : 0.0,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      offset: showChrome ? Offset.zero : const Offset(0, -0.18),
+                      child: SafeArea(
                   top: isLandscape,
                   bottom: false,
                   child: Row(
@@ -470,6 +502,9 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                     ],
                   ),
                 ),
+                    ),
+                  ),
+                ),
               ),
             if (!inSystemPip &&
                 (_isBuffering ||
@@ -493,19 +528,19 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                   isLandscape: isLandscape,
                 ),
               ),
-            if (!inSystemPip &&
-                _controlsVisible &&
-                !_isLocked &&
-                !_isSwitchingResolution &&
-                !(_isBuffering ||
-                    (!_playingOfflineFile && streamAsync.isLoading)) &&
-                !hasError &&
-                !_showDoubleTapRipple &&
-                !_showBrightnessHud &&
-                !_showVolumeHud &&
-                !_usingWebEmbed)
+            if (!inSystemPip)
               Center(
-                child: Row(
+                child: IgnorePointer(
+                  ignoring: !showCenterControls,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showCenterControls ? 1.0 : 0.0,
+                    child: AnimatedScale(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      scale: showCenterControls ? 1.0 : 0.92,
+                      child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     SeekCircleButton(
@@ -562,6 +597,9 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                       },
                     ),
                   ],
+                ),
+                    ),
+                  ),
                 ),
               ),
             if (!inSystemPip &&
@@ -706,12 +744,22 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                 showVolume: _showVolumeHud,
               ),
             ],
-            if (!inSystemPip && _controlsVisible && !_isLocked && !_usingWebEmbed)
+            if (!inSystemPip && !_usingWebEmbed)
               Positioned(
                 left: isLandscape ? 22 : 12,
                 right: isLandscape ? 22 : 12,
                 bottom: isLandscape ? 16 : 8,
-                child: SafeArea(
+                child: IgnorePointer(
+                  ignoring: !showScrubber,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showScrubber ? 1.0 : 0.0,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      offset: showScrubber ? Offset.zero : const Offset(0, 0.18),
+                      child: SafeArea(
                   top: false,
                   bottom: isLandscape,
                   child: Column(
@@ -786,6 +834,9 @@ extension _StreamPlayerStage on _StreamPlayerScreenState {
                         },
                       ),
                     ],
+                  ),
+                ),
+                    ),
                   ),
                 ),
               ),

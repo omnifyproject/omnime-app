@@ -666,6 +666,7 @@ class _CinemaSpotlightCard extends ConsumerWidget {
             // Full-bleed widescreen movie artwork
             OmnimeArtwork(
               imageUrl: bannerUrl,
+              memCacheWidth: OmnimeArtwork.heroCacheWidth,
               assetPath: detail?.assetBanner ??
                   movie.assetBanner ??
                   movie.assetPoster,
@@ -970,6 +971,7 @@ class _GroupedRankedMoviesCard extends StatelessWidget {
                               child: OmnimeArtwork(
                                 imageUrl: movie.posterUrl ?? movie.bannerUrl,
                                 assetPath: movie.assetPoster,
+                                memCacheWidth: OmnimeArtwork.cardCacheWidth,
                                 fit: BoxFit.cover,
                               ),
                             ),
@@ -1174,6 +1176,7 @@ class _MoviePosterCard extends StatelessWidget {
             OmnimeArtwork(
               imageUrl: movie.posterUrl ?? movie.bannerUrl,
               assetPath: movie.assetPoster,
+              memCacheWidth: OmnimeArtwork.cardCacheWidth,
               fit: BoxFit.cover,
             ),
             // Bottom scrim

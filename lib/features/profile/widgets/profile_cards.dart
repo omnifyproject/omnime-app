@@ -319,6 +319,7 @@ class _LibraryRow extends StatelessWidget {
                       width: 76,
                       child: OmnimeArtwork(
                         imageUrl: posterUrl,
+                        memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                         fit: BoxFit.cover,
                       ),
                     ),

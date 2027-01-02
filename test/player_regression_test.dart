@@ -510,7 +510,7 @@ void main() {
         'https://example.org/high.mp4',
         'https://example.org/low.mp4',
       ]);
-      expect(platform.viewTypes, everyElement(vp.VideoViewType.platformView));
+      expect(platform.viewTypes, everyElement(vp.VideoViewType.textureView));
       expect(platform.positions[2], const Duration(seconds: 42));
       expect(platform.playing, isNot(contains(2)));
       final backup = t

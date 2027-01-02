@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -97,12 +95,13 @@ class LiveNotifPreviewScreen extends ConsumerWidget {
             opacity: 0.22,
             child: OmnimeArtwork(
               imageUrl: bgPoster,
+              memCacheWidth: OmnimeArtwork.thumbCacheWidth,
               assetPath: bgAsset,
               fit: BoxFit.cover,
             ),
           ),
           BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            filter: LiquidGlassSurface.sharedBlur(18),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -372,6 +371,7 @@ class LiveNotifPreviewScreen extends ConsumerWidget {
                               clipBehavior: Clip.antiAlias,
                               child: OmnimeArtwork(
                                 imageUrl: activeItem?.posterUrl,
+                                memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                                 assetPath: activeItem?.assetPoster ??
                                     'assets/images/home/hero_poster.jpg',
                                 fit: BoxFit.cover,
@@ -604,6 +604,7 @@ class LiveNotifPreviewScreen extends ConsumerWidget {
                               clipBehavior: Clip.antiAlias,
                               child: OmnimeArtwork(
                                 imageUrl: completedItem?.posterUrl,
+                                memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                                 assetPath: completedItem?.assetPoster ??
                                     'assets/images/home/hero_poster.jpg',
                                 fit: BoxFit.cover,

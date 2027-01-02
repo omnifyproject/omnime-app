@@ -163,6 +163,7 @@ class _SchedulePreviewSheet extends ConsumerWidget {
                     blendMode: BlendMode.dstIn,
                     child: OmnimeArtwork(
                       imageUrl: bannerUrl,
+                      memCacheWidth: OmnimeArtwork.heroCacheWidth,
                       assetPath: fullDetail?.assetBanner ?? item.assetPoster,
                       fit: BoxFit.cover,
                       alignment: Alignment.topCenter,
@@ -256,6 +257,7 @@ class _SchedulePreviewSheet extends ConsumerWidget {
                           clipBehavior: Clip.antiAlias,
                           child: OmnimeArtwork(
                             imageUrl: posterUrl,
+                            memCacheWidth: OmnimeArtwork.cardCacheWidth,
                             assetPath: item.assetPoster,
                             fit: BoxFit.cover,
                           ),

@@ -996,6 +996,7 @@ class _DownloadQueueCard extends StatelessWidget {
                   clipBehavior: Clip.antiAlias,
                   child: OmnimeArtwork(
                     imageUrl: item.posterUrl,
+                    memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                     assetPath: item.assetPoster,
                     fit: BoxFit.cover,
                   ),
@@ -1150,6 +1151,7 @@ class _OfflineEpisodeRow extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: OmnimeArtwork(
                 imageUrl: item.posterUrl,
+                memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                 assetPath: item.assetPoster,
                 fit: BoxFit.cover,
               ),

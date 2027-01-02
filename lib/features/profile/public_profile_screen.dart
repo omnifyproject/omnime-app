@@ -605,7 +605,11 @@ class _RealPick extends StatelessWidget {
       child: SizedBox(
         width: 70,
         height: 96,
-        child: OmnimeArtwork(imageUrl: pick.posterUrl, fit: BoxFit.cover),
+        child: OmnimeArtwork(
+          imageUrl: pick.posterUrl,
+          memCacheWidth: OmnimeArtwork.thumbCacheWidth,
+          fit: BoxFit.cover,
+        ),
       ),
     );
     return InkWell(

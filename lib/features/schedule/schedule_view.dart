@@ -722,6 +722,7 @@ class _FlagshipScheduleCard extends StatelessWidget {
           children: [
             OmnimeArtwork(
               imageUrl: item.posterUrl,
+              memCacheWidth: OmnimeArtwork.cardCacheWidth,
               assetPath: item.assetPoster,
               fit: BoxFit.cover,
             ),
@@ -907,6 +908,7 @@ class _ScheduleGroupedRow extends StatelessWidget {
                 height: 58,
                 child: OmnimeArtwork(
                   imageUrl: item.posterUrl,
+                  memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                   assetPath: item.assetPoster,
                   fit: BoxFit.cover,
                 ),

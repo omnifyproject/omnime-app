@@ -12,7 +12,6 @@ import 'core/data/home_cache_store.dart';
 import 'core/security/network_security_guard.dart';
 import 'core/services/fcm_notification_service.dart';
 import 'core/theme/omnime_theme.dart';
-import 'core/widgets/liquid_glass.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -41,7 +40,6 @@ Future<void> main() async {
       debugPrint('[Omnime] Firebase init skipped: $error');
     }),
     HomeCacheStore.preload(),
-    LiquidGlassShaderCache.ensureLoaded().then((_) {}),
   ]);
 
   runApp(

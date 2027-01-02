@@ -1340,6 +1340,15 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
             !_isSwitchingQuality &&
             _streamError == null &&
             !_showDoubleTapRipple;
+        final showChrome = _controlsVisible && !_isScreenLocked;
+        final showCenterControls = isHost &&
+            showChrome &&
+            !isBufferingUi &&
+            !_isSwitchingQuality &&
+            _streamError == null &&
+            !_showDoubleTapRipple &&
+            !_showBrightnessHud &&
+            !_showVolumeHud;
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -1382,12 +1391,13 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                         ),
                       );
                     }
-                    return video;
+                    return RepaintBoundary(child: video);
                   },
                 )
               else
                 OmnimeArtwork(
                   imageUrl: widget.args.bannerUrl ?? widget.args.posterUrl,
+                  memCacheWidth: OmnimeArtwork.heroCacheWidth,
                   fit: BoxFit.cover,
                 ),
 
@@ -1402,10 +1412,11 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                 ),
 
               IgnorePointer(
-                ignoring: !_controlsVisible,
+                ignoring: !showChrome,
                 child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 180),
-                  opacity: _controlsVisible ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  opacity: showChrome ? 1.0 : 0.0,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -1496,12 +1507,21 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                   ),
                 ),
 
-              if (_controlsVisible && !_isScreenLocked)
-                Positioned(
-                  top: _isLandscape ? 14 : 10,
-                  left: _isLandscape ? 20 : 12,
-                  right: _isLandscape ? 20 : 12,
-                  child: SafeArea(
+              Positioned(
+                top: _isLandscape ? 14 : 10,
+                left: _isLandscape ? 20 : 12,
+                right: _isLandscape ? 20 : 12,
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showChrome ? 1.0 : 0.0,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      offset: showChrome ? Offset.zero : const Offset(0, -0.18),
+                      child: SafeArea(
                     top: _isLandscape,
                     bottom: false,
                     child: Row(
@@ -1592,19 +1612,23 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                     ),
                   ),
                 ),
+                  ),
+                ),
+              ),
 
               // Host-only center controls (hidden during buffering/switching/gesture HUD/lock)
-              if (isHost &&
-                  _controlsVisible &&
-                  !_isScreenLocked &&
-                  !isBufferingUi &&
-                  !_isSwitchingQuality &&
-                  _streamError == null &&
-                  !_showDoubleTapRipple &&
-                  !_showBrightnessHud &&
-                  !_showVolumeHud)
-                Center(
-                  child: Row(
+              Center(
+                child: IgnorePointer(
+                  ignoring: !showCenterControls,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showCenterControls ? 1.0 : 0.0,
+                    child: AnimatedScale(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      scale: showCenterControls ? 1.0 : 0.92,
+                      child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SeekCircleButton(
@@ -1638,7 +1662,10 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                       ),
                     ],
                   ),
+                    ),
+                  ),
                 ),
+              ),
 
               // Floating YouTube-Live-style reaction stream
               for (final particle in _particles)
@@ -1653,12 +1680,21 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                 ),
 
               // Bottom clock & scrubber
-              if (_controlsVisible && !_isScreenLocked)
-                Positioned(
-                  left: _isLandscape ? 20 : 12,
-                  right: _isLandscape ? 20 : 12,
-                  bottom: _isLandscape ? 16 : 8,
-                  child: SafeArea(
+              Positioned(
+                left: _isLandscape ? 20 : 12,
+                right: _isLandscape ? 20 : 12,
+                bottom: _isLandscape ? 16 : 8,
+                child: IgnorePointer(
+                  ignoring: !showChrome,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    opacity: showChrome ? 1.0 : 0.0,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      offset: showChrome ? Offset.zero : const Offset(0, 0.18),
+                      child: SafeArea(
                     top: false,
                     bottom: _isLandscape,
                     child: ValueListenableBuilder<int>(
@@ -1729,6 +1765,9 @@ class _NobarPlayerScreenState extends ConsumerState<NobarPlayerScreen> {
                     ),
                   ),
                 ),
+                  ),
+                ),
+              ),
               if (_isScreenLocked)
                 Positioned.fill(
                   child: PlayerScreenLockOverlay(

@@ -134,6 +134,7 @@ class _CreateNobarSheetBodyState extends ConsumerState<_CreateNobarSheetBody> {
                     height: 54,
                     child: OmnimeArtwork(
                       imageUrl: anime.posterUrl,
+                      memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                       assetPath: anime.assetPoster,
                       fit: BoxFit.cover,
                     ),
@@ -734,6 +735,7 @@ class _PickNobarAnimeSheetBodyState
                                   height: 50,
                                   child: OmnimeArtwork(
                                     imageUrl: item.posterUrl,
+                                    memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                                     assetPath: item.assetPoster,
                                     fit: BoxFit.cover,
                                   ),

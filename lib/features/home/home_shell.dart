@@ -277,18 +277,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             left: 14,
             right: 14,
             bottom: bottomPadding + 14,
-            child: Row(
-              children: [
-                Expanded(
-                  child: _LiquidGlassNavDock(
-                    items: dockItems,
-                    selectedIndex: _selectedTab,
-                    onSelect: _selectTab,
+            child: BackdropGroup(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _LiquidGlassNavDock(
+                      items: dockItems,
+                      selectedIndex: _selectedTab,
+                      onSelect: _selectTab,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                _LiquidGlassSearchIsland(onTap: _openSearchScreen),
-              ],
+                  const SizedBox(width: 8),
+                  _LiquidGlassSearchIsland(onTap: _openSearchScreen),
+                ],
+              ),
             ),
           ),
         ],
@@ -621,6 +623,7 @@ class _LiquidGlassNavDockState extends State<_LiquidGlassNavDock>
           child: LiquidGlassSurface(
             borderRadius: BorderRadius.circular(9999),
             blurSigma: 4.5,
+            grouped: true,
             refraction: 0.9,
             dispersion: 0.6,
             tintAlpha: 0.24,
@@ -741,6 +744,7 @@ class _LiquidGlassSearchIslandState extends State<_LiquidGlassSearchIsland> {
           child: LiquidGlassSurface(
             borderRadius: BorderRadius.circular(9999),
             blurSigma: 4.5,
+            grouped: true,
             refraction: 0.9,
             dispersion: 0.6,
             tintAlpha: 0.24,

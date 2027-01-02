@@ -246,7 +246,8 @@ class NobarPlayback extends ChangeNotifier with WidgetsBindingObserver {
           VideoPlayerController.networkUrl(
             uri,
             httpHeaders: picked.headers,
-            viewType: VideoViewType.platformView,
+            // textureView keeps video inside Flutter's layer tree so BackdropFilter glass blurs it without Hybrid Composition jank.
+            viewType: VideoViewType.textureView,
           );
       pending = vc;
       await vc.initialize().timeout(const Duration(seconds: 12));

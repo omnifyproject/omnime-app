@@ -151,7 +151,7 @@ class _OmnimeOfflineBannerState extends ConsumerState<OmnimeOfflineBanner> {
                             constraints: const BoxConstraints(maxWidth: 460),
                             child: LiquidGlassSurface(
                               borderRadius: BorderRadius.circular(22),
-                              blurSigma: 10.0,
+                              blurSigma: 6.0,
                               refraction: 0.85,
                               dispersion: 0.55,
                               tintAlpha: 0.64,

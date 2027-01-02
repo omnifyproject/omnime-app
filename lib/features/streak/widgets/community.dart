@@ -190,7 +190,7 @@ class GlassPanel extends StatelessWidget {
   Widget build(BuildContext context) => LiquidGlassSurface(
     borderRadius: BorderRadius.circular(24),
     tintColor: const Color(0xaf181c27),
-    blurSigma: 14,
+    blurSigma: 6.0,
     borderWidth: .8,
     showShadow: false,
     padding: const EdgeInsets.all(16),

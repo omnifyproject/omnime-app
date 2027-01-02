@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -87,7 +88,7 @@ class DiscoverHeroCarousel extends StatelessWidget {
     super.key,
     required this.items,
     required this.controller,
-    required this.currentIndex,
+    required this.currentIndexListenable,
     required this.onDragStateChanged,
     required this.onPageChanged,
     required this.onWatch,
@@ -96,7 +97,7 @@ class DiscoverHeroCarousel extends StatelessWidget {
 
   final List<AnimeItem> items;
   final PageController controller;
-  final int currentIndex;
+  final ValueListenable<int> currentIndexListenable;
   final ValueChanged<bool> onDragStateChanged;
   final ValueChanged<int> onPageChanged;
   final ValueChanged<AnimeItem> onWatch;
@@ -105,7 +106,6 @@ class DiscoverHeroCarousel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
-    final activeItem = items.isNotEmpty ? items[currentIndex] : null;
 
     return Stack(
       fit: StackFit.expand,
@@ -124,6 +124,7 @@ class DiscoverHeroCarousel extends StatelessWidget {
                 return OmnimeArtwork(
                   imageUrl: item.posterUrl ?? item.bannerUrl,
                   assetPath: item.assetBanner ?? item.assetPoster,
+                  memCacheWidth: OmnimeArtwork.heroCacheWidth,
                   fit: BoxFit.cover,
                   alignment: Alignment.topCenter,
                 );
@@ -197,12 +198,17 @@ class DiscoverHeroCarousel extends StatelessWidget {
             ],
           ),
         ),
-        if (activeItem != null)
+        if (items.isNotEmpty)
           Positioned(
             left: 20,
             right: 20,
             bottom: 6,
-            child: Column(
+            child: ValueListenableBuilder<int>(
+              valueListenable: currentIndexListenable,
+              builder: (context, rawIndex, _) {
+                final currentIndex = rawIndex.clamp(0, items.length - 1);
+                final activeItem = items[currentIndex];
+                return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -331,7 +337,7 @@ class DiscoverHeroCarousel extends StatelessWidget {
                           child: LiquidGlassSurface(
                             borderRadius: BorderRadius.circular(9999),
                             showShadow: false,
-                            blurSigma: 10,
+                            blurSigma: 6.0,
                             tintColor: const Color(0x4D12141F),
                             borderWidth: 1.2,
                             child: const Center(
@@ -371,6 +377,8 @@ class DiscoverHeroCarousel extends StatelessWidget {
                   }),
                 ),
               ],
+                );
+              },
             ),
           ),
       ],
@@ -573,6 +581,7 @@ class _QuickSummaryCard extends StatelessWidget {
                 child: OmnimeArtwork(
                   imageUrl: posterUrl,
                   assetPath: assetPoster,
+                  memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                   fit: BoxFit.cover,
                 ),
               ),

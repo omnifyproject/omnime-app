@@ -724,6 +724,9 @@ class _GroupedNotificationCard extends StatelessWidget {
                               color: OmnimeColors.surfaceElevated,
                               child: OmnimeArtwork(
                                 imageUrl: item.posterUrl,
+                                memCacheWidth: posterWidth <= 80
+                                    ? OmnimeArtwork.thumbCacheWidth
+                                    : OmnimeArtwork.cardCacheWidth,
                                 assetPath: item.assetPoster,
                                 fit: BoxFit.cover,
                               ),

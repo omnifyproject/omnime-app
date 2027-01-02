@@ -695,6 +695,7 @@ class _ChampionSpotlightCard extends ConsumerWidget {
                   color: OmnimeColors.surfaceElevated,
                   child: OmnimeArtwork(
                     imageUrl: artworkUrl,
+                    memCacheWidth: OmnimeArtwork.heroCacheWidth,
                     assetPath: detail?.assetBanner ??
                         anime.assetBanner ??
                         anime.assetPoster,
@@ -999,6 +1000,7 @@ class _PodiumCard extends StatelessWidget {
                     child: OmnimeArtwork(
                       imageUrl: anime.bannerUrl ?? anime.posterUrl,
                       assetPath: anime.assetBanner ?? anime.assetPoster,
+                      memCacheWidth: OmnimeArtwork.cardCacheWidth,
                       fit: BoxFit.cover,
                       alignment: Alignment.topCenter,
                     ),
@@ -1217,6 +1219,7 @@ class _GroupedLeaderboardCard extends StatelessWidget {
                         child: OmnimeArtwork(
                           imageUrl: anime.posterUrl ?? anime.bannerUrl,
                           assetPath: anime.assetPoster,
+                          memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                           fit: BoxFit.cover,
                         ),
                       ),

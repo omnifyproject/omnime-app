@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
@@ -332,6 +330,7 @@ class PlayerAutoNextCard extends StatelessWidget {
                     children: [
                       OmnimeArtwork(
                         imageUrl: thumbnailUrl,
+                        memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                         assetPath: assetThumb,
                         fit: BoxFit.cover,
                       ),
@@ -481,7 +480,7 @@ class PlayerStreamErrorHud extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          filter: LiquidGlassSurface.sharedBlur(18),
           child: Container(
             decoration: BoxDecoration(
               color: const Color(0xFF101420).withValues(alpha: 0.88),

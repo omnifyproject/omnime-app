@@ -9,12 +9,19 @@ import 'omnime_shimmer.dart';
 /// Displays anime artwork from a live network URL with instant disk-cache hits
 /// (zero placeholder flash when cached) and local asset fallback for Dev Mode.
 class OmnimeArtwork extends StatelessWidget {
+  // Unified decode buckets prevent duplicate ImageCache entries per URL across screens.
+  static const int thumbCacheWidth = 240;
+  static const int cardCacheWidth = 480;
+  static const int heroCacheWidth = 1080;
+
   const OmnimeArtwork({
     super.key,
     this.imageUrl,
     this.assetPath,
     this.width,
     this.height,
+    this.memCacheWidth,
+    this.memCacheHeight,
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
   });
@@ -23,6 +30,8 @@ class OmnimeArtwork extends StatelessWidget {
   final String? assetPath;
   final double? width;
   final double? height;
+  final int? memCacheWidth;
+  final int? memCacheHeight;
   final BoxFit fit;
   final Alignment alignment;
 
@@ -34,6 +43,8 @@ class OmnimeArtwork extends StatelessWidget {
         imageUrl: url,
         width: width,
         height: height,
+        memCacheWidth: memCacheWidth,
+        memCacheHeight: memCacheHeight,
         fit: fit,
         alignment: alignment,
         fadeInDuration: const Duration(milliseconds: 120),
@@ -57,6 +68,8 @@ class OmnimeArtwork extends StatelessWidget {
         asset,
         width: width,
         height: height,
+        cacheWidth: memCacheWidth,
+        cacheHeight: memCacheHeight,
         fit: fit,
         alignment: alignment,
         filterQuality: FilterQuality.medium,
@@ -140,6 +153,7 @@ class OmnimeBlurredVideoBackdrop extends StatelessWidget {
                 assetPath: targetAsset,
                 width: double.infinity,
                 height: double.infinity,
+                memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                 fit: BoxFit.cover,
               ),
             ),

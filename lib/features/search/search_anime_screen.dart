@@ -1314,7 +1314,6 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                             blurSigma: 4.5,
                             tintAlpha: 0.26,
                             borderWidth: 1.25,
-                            enableRefractionShader: false,
                             child: const Center(
                               child: Icon(
                                 LucideIcons.chevron_left,
@@ -1336,7 +1335,6 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
                           blurSigma: 4.5,
                           tintAlpha: 0.26,
                           borderWidth: _isFocused ? 1.4 : 1.25,
-                          enableRefractionShader: false,
                           padding: const EdgeInsets.only(left: 15, right: 8),
                           child: Row(
                             children: [

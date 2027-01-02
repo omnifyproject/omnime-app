@@ -240,6 +240,7 @@ class _ScheduleRowCard extends StatelessWidget {
                   children: [
                     OmnimeArtwork(
                       imageUrl: item.posterUrl,
+                      memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                       assetPath: item.assetPoster,
                       fit: BoxFit.cover,
                     ),

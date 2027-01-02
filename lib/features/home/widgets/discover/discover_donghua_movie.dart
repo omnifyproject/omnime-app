@@ -50,6 +50,7 @@ class DiscoverDonghuaSection extends StatelessWidget {
                             OmnimeArtwork(
                               imageUrl: flagship.posterUrl,
                               assetPath: flagship.assetPoster,
+                              memCacheWidth: OmnimeArtwork.cardCacheWidth,
                               fit: BoxFit.cover,
                             ),
                             Positioned(
@@ -244,6 +245,7 @@ class DiscoverDonghuaSection extends StatelessWidget {
                             child: OmnimeArtwork(
                               imageUrl: item.posterUrl,
                               assetPath: item.assetPoster,
+                              memCacheWidth: OmnimeArtwork.thumbCacheWidth,
                               fit: BoxFit.cover,
                             ),
                           ),
@@ -359,6 +361,7 @@ class _DonghuaStackCard extends StatelessWidget {
                 child: OmnimeArtwork(
                   imageUrl: item.posterUrl,
                   assetPath: item.assetPoster,
+                  memCacheWidth: OmnimeArtwork.cardCacheWidth,
                   fit: BoxFit.cover,
                 ),
               ),
@@ -481,6 +484,7 @@ class DiscoverSpotlightMovieSection extends StatelessWidget {
                     OmnimeArtwork(
                       imageUrl: featured.bannerUrl ?? featured.posterUrl,
                       assetPath: featured.assetBanner ?? featured.assetPoster,
+                      memCacheWidth: OmnimeArtwork.heroCacheWidth,
                       fit: BoxFit.cover,
                     ),
                     DecoratedBox(
@@ -617,6 +621,7 @@ class DiscoverSpotlightMovieSection extends StatelessWidget {
                               OmnimeArtwork(
                                 imageUrl: movie.posterUrl,
                                 assetPath: movie.assetPoster,
+                                memCacheWidth: OmnimeArtwork.cardCacheWidth,
                                 fit: BoxFit.cover,
                               ),
                               Positioned(

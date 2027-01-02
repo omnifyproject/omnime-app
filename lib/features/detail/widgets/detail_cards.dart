@@ -39,6 +39,7 @@ class _CinemaDetailHero extends StatelessWidget {
               detail.bannerUrl ?? detail.posterUrl ?? detail.assetBanner ?? '',
             ),
             imageUrl: detail.bannerUrl ?? detail.posterUrl,
+            memCacheWidth: OmnimeArtwork.heroCacheWidth,
             assetPath: detail.assetBanner ?? detail.assetPoster,
             fit: BoxFit.cover,
             alignment: Alignment.topCenter,
@@ -127,6 +128,7 @@ class _CinemaDetailHero extends StatelessWidget {
                       detail.posterUrl ?? detail.bannerUrl ?? detail.assetPoster ?? '',
                     ),
                     imageUrl: detail.posterUrl ?? detail.bannerUrl,
+                    memCacheWidth: OmnimeArtwork.cardCacheWidth,
                     assetPath: detail.assetPoster ?? detail.assetBanner,
                     fit: BoxFit.cover,
                   ),
@@ -300,6 +302,7 @@ class _EpisodeRowCard extends StatelessWidget {
                   children: [
                     OmnimeArtwork(
                       imageUrl: thumbnailUrl,
+                      memCacheWidth: OmnimeArtwork.cardCacheWidth,
                       assetPath: assetThumb,
                       fit: BoxFit.cover,
                     ),
@@ -650,6 +653,7 @@ class _RelatedAnimeCard extends StatelessWidget {
           children: [
             OmnimeArtwork(
               imageUrl: card.posterUrl,
+              memCacheWidth: OmnimeArtwork.cardCacheWidth,
               assetPath: card.assetPoster,
               fit: BoxFit.cover,
             ),

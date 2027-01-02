@@ -988,6 +988,7 @@ class _NobarRoomCard extends StatelessWidget {
               width: 118,
               child: OmnimeArtwork(
                 imageUrl: room.posterUrl,
+                memCacheWidth: OmnimeArtwork.cardCacheWidth,
                 fit: BoxFit.cover,
               ),
             ),
