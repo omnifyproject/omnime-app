@@ -2772,11 +2772,11 @@ void main() {
 
     final seedUpcoming = HomeFeedData.seedFallback().upcoming;
     expect(
-      seedUpcoming.any((e) => e.assetPoster == 'assets/images/collage/c_1.jpg'),
+      seedUpcoming.any((e) => e.assetPoster == 'assets/images/collage/c_1.png'),
       isFalse,
     );
     expect(
-      seedUpcoming.any((e) => e.assetPoster == 'assets/images/collage/c_1.png'),
+      seedUpcoming.any((e) => e.assetPoster == 'assets/images/collage/c_1.jpg'),
       isTrue,
     );
   });

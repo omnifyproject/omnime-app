@@ -5,7 +5,7 @@ abstract final class SeedCatalog {
   static const List<List<String>> onboardingCollageRows = [
     [
       'assets/images/collage/c_0.jpg',
-      'assets/images/collage/c_1.png',
+      'assets/images/collage/c_1.jpg',
       'assets/images/collage/c_2.jpg',
       'assets/images/collage/c_3.jpg',
       'assets/images/collage/c_4.jpg',
@@ -27,7 +27,7 @@ abstract final class SeedCatalog {
     [
       'assets/images/collage/c_3.jpg',
       'assets/images/collage/c_5.jpg',
-      'assets/images/collage/c_1.png',
+      'assets/images/collage/c_1.jpg',
       'assets/images/collage/c_6.jpg',
       'assets/images/collage/c_2.jpg',
     ],

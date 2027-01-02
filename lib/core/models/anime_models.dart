@@ -636,7 +636,7 @@ class HomeFeedData {
       const AnimeItem(
         id: 'chainsaw-man-sub-indo',
         title: 'Chainsaw Man',
-        assetPoster: 'assets/images/collage/c_1.png',
+        assetPoster: 'assets/images/collage/c_1.jpg',
         rating: '9.1',
         type: 'TV',
         status: 'Ongoing',
@@ -757,8 +757,8 @@ class HomeFeedData {
       const AnimeItem(
         id: 'chainsaw-man-reze-hen',
         title: 'Chainsaw Man: Reze-hen',
-        assetPoster: 'assets/images/collage/c_1.png',
-        assetBanner: 'assets/images/collage/c_1.png',
+        assetPoster: 'assets/images/collage/c_1.jpg',
+        assetBanner: 'assets/images/collage/c_1.jpg',
         rating: '10.0',
         type: 'Movie',
         status: 'Completed',
@@ -908,7 +908,7 @@ class HomeFeedData {
       const AnimeItem(
         id: 'shangri-la-frontier-3rd-season',
         title: 'Shangri-La Frontier 3rd Season',
-        assetPoster: 'assets/images/collage/c_1.png',
+        assetPoster: 'assets/images/collage/c_1.jpg',
         type: 'TV',
         status: 'Upcoming',
         genres: ['Action', 'Adventure'],

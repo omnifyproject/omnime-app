@@ -190,6 +190,7 @@ create policy "saved_anime_owner_all"
   for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -199,6 +200,7 @@ create policy "watch_progress_owner_all"
   for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -208,6 +210,7 @@ create policy "watch_history_owner_all"
   for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -418,6 +421,7 @@ create policy "public_profiles_select"
   on public.public_profiles for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and (is_public = true or coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id)
   );
 
@@ -426,6 +430,7 @@ create policy "public_profiles_insert_owner"
   on public.public_profiles for insert to anon, authenticated
   with check (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -434,10 +439,12 @@ create policy "public_profiles_update_owner"
   on public.public_profiles for update to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   )
   with check (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -545,6 +552,7 @@ create policy "user_stats_select"
   on public.user_stats for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -553,6 +561,7 @@ create policy "user_daily_activity_select_owner"
   on public.user_daily_activity for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -561,6 +570,7 @@ create policy "user_mission_claims_select_own"
   on public.user_mission_claims for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 
@@ -569,6 +579,7 @@ create policy "user_nobar_sessions_select_own"
   on public.user_nobar_sessions for select to anon, authenticated
   using (
     coalesce(((select auth.jwt()) ->> 'iss'), '') = (select public._firebase_issuer())
+    and coalesce(((select auth.jwt()) -> 'firebase' ->> 'sign_in_provider'), '') <> 'anonymous'
     and coalesce(((select auth.jwt()) ->> 'sub'), '') = user_id
   );
 

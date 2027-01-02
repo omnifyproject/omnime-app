@@ -762,12 +762,10 @@ class _DockNavItem {
   const _DockNavItem({
     required this.label,
     required this.iconType,
-    this.hasUnreadDot = false,
   });
 
   final String label;
   final OmnimeNavIconType iconType;
-  final bool hasUnreadDot;
 }
 
 class _DockButton extends StatelessWidget {
@@ -800,7 +798,6 @@ class _DockButton extends StatelessWidget {
                 type: item.iconType,
                 active: selected,
                 size: 19,
-                showUnreadDot: item.hasUnreadDot,
               ),
               const SizedBox(height: 1.5),
               AnimatedDefaultTextStyle(

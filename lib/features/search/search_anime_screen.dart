@@ -93,7 +93,7 @@ class _SearchAnimeScreenState extends ConsumerState<SearchAnimeScreen>
     _GenreTileSpec(
       label: 'Movie',
       subtitle: 'Layar lebar',
-      artwork: 'assets/images/collage/c_1.png',
+      artwork: 'assets/images/collage/c_1.jpg',
     ),
     _GenreTileSpec(
       label: 'Fantasy',
